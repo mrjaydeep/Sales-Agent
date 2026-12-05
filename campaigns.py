@@ -3,19 +3,66 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
+PARTNER_OFFER = (
+    "We also offer an optional partner program. You can earn a commission for each "
+    "student you refer who qualifies under the program terms. I'm happy to share "
+    "the rates and explain which referrals qualify."
+)
+
 COPY = {
-    'initial': ('A short market dashboard demo for your learners',
-        'Hello,\n\nI work with TradeIntel AI, a market education platform for India. Could a walkthrough of market breadth and institutional activity be useful for your learners?\n\nI can show your team a classroom example in 15 minutes. Would you like a demo?'),
-    'followup': ('Following up on the TradeIntel AI demo',
-        'Hello,\n\nWould a short example of how to explain Indian market data using TradeIntel AI be useful to your team? I can send one by email. This is my last follow-up.'),
-    'welcome': ('Explore Indian market data with TradeIntel AI',
-        'Hello,\n\nThanks for opting in to TradeIntel AI updates. When looking at an index move, try checking how many stocks advanced or declined. That can help you see whether the move was broad or concentrated.\n\nWhich market indicator would you like us to explain next? Reply with your question.'),
-    'onboarding': ('Getting started with TradeIntel AI',
-        'Welcome to TradeIntel AI. Start with the market dashboard and compare the index move with market breadth. Reply if you would like help finding a particular indicator.'),
-    'checkout': ('Need help with checkout?',
-        'Did you run into a problem while checking out on TradeIntel AI? Reply with the step that was unclear and we can help. Please keep payment details private.'),
-    'upgrade': ('Review your TradeIntel AI access',
-        'Your TradeIntel AI Gold access is nearing expiry. You can review the available plans in your account. Reply if you have questions about access.')
+    'initial': (
+        'A student referral partnership with TradeIntel AI',
+        "Hello,\n\nI'm Jaydeep from TradeIntel AI. We help students make sense of Indian "
+        "market data through a dashboard and an AI learning assistant. For example, "
+        "students can ask why an index rose even when most stocks fell, then explore "
+        "market breadth on the dashboard.\n\n" + PARTNER_OFFER +
+        "\n\nWould you like the commission details and a short demo you can share with your students?"
+    ),
+    'followup': (
+        'Would you like the student referral terms?',
+        "Hello,\n\nI'm following up once about TradeIntel AI. Your students can use our "
+        "AI assistant to revisit a lesson, ask follow-up questions and work through "
+        "market examples at their own pace.\n\n" + PARTNER_OFFER +
+        "\n\nShould I send the partner terms and a sample lesson? If this isn't relevant, I'll leave it here."
+    ),
+    'welcome': (
+        'Learn to read the Indian market, one question at a time',
+        "Hello,\n\nThanks for opting in to TradeIntel AI updates. You can start with the "
+        "basics and build up to intermediate topics by asking our AI learning assistant "
+        "questions in your own words.\n\nTry asking, \"What is market breadth?\" Then ask, "
+        "\"How can the Nifty rise when most stocks fall?\" Use the dashboard to explore "
+        "the numbers alongside the explanation.\n\nWhen a trade moves against you, it can "
+        "be hard to think clearly. Pause, review the wider market and revisit your risk "
+        "plan. AI explanations can be wrong and trading still carries a risk of loss.\n\n"
+        "What would you like to understand better? Reply with a topic and we'll help you get started."
+    ),
+    'onboarding': (
+        'Your first question for the TradeIntel AI assistant',
+        "Welcome to TradeIntel AI!\n\nOpen the dashboard and pick an indicator you find "
+        "confusing. Ask our AI assistant to explain it in simple language, give an "
+        "example and point out what the indicator cannot tell you.\n\nAs you move from "
+        "beginner to intermediate topics, try comparing an index move with the number "
+        "of stocks rising and falling. On stressful trading days, use that context to "
+        "pause and review your assumptions. Check AI answers against the data.\n\n"
+        "Which indicator would you like to explore first?"
+    ),
+    'checkout': (
+        'Need help getting started with TradeIntel AI?',
+        "Hello,\n\nDid anything get in the way while you were checking out? If you're "
+        "still exploring the platform, our AI learning assistant can explain market "
+        "terms step by step and help you work through examples alongside the dashboard.\n\n"
+        "Reply with a question about the platform or tell us where checkout got stuck. "
+        "Please leave out passwords and payment details."
+    ),
+    'upgrade': (
+        'Your TradeIntel AI Gold access is nearing expiry',
+        "Hello,\n\nYour Gold access is nearing expiry. You can review the current plans "
+        "in your TradeIntel AI account.\n\nFor your next learning session, try asking "
+        "the AI assistant to explain an indicator at two levels, first for a beginner "
+        "and then with an intermediate example. Compare the explanation with the "
+        "dashboard and check where the indicator can be misleading.\n\n"
+        "Would you like help understanding your access options?"
+    )
 }
 SIGNATURE = '\n\nJaydeep Vaishya\nTradeIntel AI\nsupport@tradeintelai.in'
 

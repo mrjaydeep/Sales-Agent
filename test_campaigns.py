@@ -79,3 +79,23 @@ class DeliveryTests(unittest.TestCase):
             with patch.dict(os.environ,CRON_PAUSED='true'):
                 self.assertEqual(client.post('/api/dispatch',headers={'Authorization':'Bearer secret'}).json()['status'],'paused')
         self.smtp.send_message.assert_not_called()
+    def test_partner_offer_and_consumer_learning(self):
+        for purpose in ('initial','followup'):
+            subject,body=jobs.template(purpose)
+            self.assertIn('commission for each student',body)
+            self.assertIn('qualifies',body)
+        for purpose in ('welcome','onboarding','checkout','upgrade'):
+            _,body=jobs.template(purpose)
+            self.assertIn('assistant',body)
+            self.assertNotIn('commission',body)
+        for n,example in enumerate(('Students can compare market breadth with an index move.',
+                                     'Earn a guaranteed 50% commission!',None)):
+            i=self.lead(n)
+            with patch.object(a,'ai',return_value=example):
+                a.draft(i)
+            body=a.state()['drafts'][0]['body']
+            self.assertIn(jobs.PARTNER_OFFER,body)
+            self.assertNotIn('50%',body)
+            self.assertTrue(body.endswith(jobs.SIGNATURE))
+            if n==0:
+                self.assertIn(example,body)
