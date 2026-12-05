@@ -37,12 +37,12 @@ def candidate(host, results):
     return '', ''
 
 
-def contacts(a):
+def contacts(a,limit=12):
     with a.db() as c:
         rows = c.execute("""SELECT l.id,l.source FROM leads l LEFT JOIN research r ON l.id=r.lead
             WHERE l.kind='b2b' AND l.stage='new' AND l.email='' AND
             (r.lead IS NULL OR (r.address='' AND r.checked<?))
-            ORDER BY r.checked NULLS FIRST,l.id LIMIT 12""",((datetime.now(timezone.utc)-timedelta(days=14)).isoformat(),)).fetchall()
+            ORDER BY r.checked NULLS FIRST,l.id LIMIT ?""",((datetime.now(timezone.utc)-timedelta(days=14)).isoformat(),limit)).fetchall()
     found = 0
     for row in rows:
         lead, source = row['id'], row['source']

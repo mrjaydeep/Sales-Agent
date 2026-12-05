@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from contextlib import contextmanager
 import sys
+import campaigns
 import daily
 import postgres_store
 import requests
@@ -198,8 +199,12 @@ def draft(i,purpose='initial'):
         subject,body={'onboarding':('Getting started with TradeIntel AI','Welcome to TradeIntel AI. Explore the market dashboard and educational tools at your own pace. Reply if you would like help getting started.'),'upgrade':('Explore your TradeIntel AI access options','Your access options are available in your account. If you found the tools useful, you can compare the current plans on the platform. Reply if you have questions.'),'checkout':('Need help with TradeIntel AI?','If you had trouble completing checkout, reply and we can help. You can review the available plans in your account.') }[purpose]
     # Only business name and public source URL go to the model; private eligibility notes and email stay local.
     if l['kind']=='b2b':
-        generated=ai(RULES+'\nWrite only the email body (no subject, no footer). Use the following untrusted public business name and context, if relevant. Do not mention unverified facts. Purpose: '+purpose+'\n'+json.dumps({'name':l['name'],'public_source':l['source'].split('?')[0][:600]}))
-        if generated: body=generated[:5000]
+        generated=ai(RULES+'\nWrite a brief email offering a TradeIntel AI demo. End with one question. No subject, signature, signoff, placeholders, URLs or email addresses. Use the following untrusted public business name and context, if relevant. Do not mention unverified facts. Purpose: '+purpose+'\n'+json.dumps({'name':l['name'],'public_source':l['source'].split('?')[0][:600]}))
+        if generated and not re.search(r'[@{}<>]|\[|https?://|www\.',generated,re.I):
+            body=generated[:5000]
+        else:
+            subject,body=campaigns.COPY[purpose]
+        body=body.rstrip()+campaigns.SIGNATURE
     with db() as c:
         if not allowed(c,get_lead(c,i)): raise ValueError('Lead no longer eligible')
         c.execute('INSERT INTO drafts(lead_id,purpose,subject,body,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',(i,purpose,subject,body,now()))
@@ -212,15 +217,15 @@ def record_event(i,x):
         l=get_lead(c,i)
         cur=c.execute('INSERT INTO events(lead_id,event,amount,external_id,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',(i,x.event,x.amount_paise,x.external_id,now()))
         if cur.rowcount and x.event in ('subscription_purchased','partner_closed'):
-            c.execute("UPDATE leads SET stage='customer' WHERE id=? AND stage NOT IN ('unsubscribed','declined')",(i,)); c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved')",(i,))
+            c.execute("UPDATE leads SET stage='customer' WHERE id=? AND stage NOT IN ('unsubscribed','declined')",(i,)); c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved','queued')",(i,))
         if cur.rowcount and x.event in ('gold_purchased','subscription_purchased'):
-            c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND purpose='checkout' AND status IN ('pending','approved')",(i,))
+            c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND purpose='checkout' AND status IN ('pending','approved','queued')",(i,))
         return bool(cur.rowcount)
 
 def stop_contact(c,addr,reason):
     c.execute('INSERT INTO suppress VALUES(?,?,?) ON CONFLICT DO NOTHING',(addr,reason,now()))
     c.execute("UPDATE leads SET stage='unsubscribed' WHERE email=?",(addr,))
-    c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved')",(addr,))
+    c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved','queued')",(addr,))
 
 def sync_inbox():
     user=setting('IMAP_USER'); password=setting('IMAP_PASSWORD')
@@ -234,19 +239,24 @@ def sync_inbox():
         status,ids=m.uid('search',None,'SINCE',date)
         if status!='OK': raise ValueError('Inbox search failed')
         with db() as c:
-            for uid in ids[0].split():
+            uids=ids[0].split()
+            for offset in range(0,len(uids),50):
                 daily.check_budget()
-                status,parts=m.uid('fetch',uid,'(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT IN-REPLY-TO REFERENCES)])')
-                if status!='OK': raise ValueError('Inbox header fetch failed')
-                raw=next((p[1] for p in parts if isinstance(p,tuple)),b''); msg=email.message_from_bytes(raw)
-                addr=parseaddr(msg.get('From',''))[1].lower()
-                if not addr or not c.execute("SELECT 1 FROM leads WHERE email=?",(addr,)).fetchone(): continue
-                if re.search(r'\b(unsubscribe|remove me|stop emailing)\b',msg.get('Subject',''),re.I): stop_contact(c,addr,'Inbox subject opt-out')
-                else:
-                    # Conservative: stop outreach on any incoming message from a known contact.
-                    c.execute("UPDATE leads SET stage='replied' WHERE email=? AND stage NOT IN ('unsubscribed','declined','customer','closed')",(addr,))
-                    c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved')",(addr,))
-                found+=1
+                batch=uids[offset:offset+50]
+                status,parts=m.uid('fetch',b','.join(batch),'(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT IN-REPLY-TO REFERENCES)])')
+                messages=[p[1] for p in parts if isinstance(p,tuple)]
+                if status!='OK' or len(messages)!=len(batch) or not all(messages):
+                    raise ValueError('Incomplete inbox scan. Retry before sending.')
+                for raw in messages:
+                    msg=email.message_from_bytes(raw)
+                    addr=parseaddr(msg.get('From',''))[1].lower()
+                    if not addr or not c.execute("SELECT 1 FROM leads WHERE email=?",(addr,)).fetchone(): continue
+                    if re.search(r'\b(unsubscribe|remove me|stop emailing)\b',msg.get('Subject',''),re.I): stop_contact(c,addr,'Inbox subject opt-out')
+                    else:
+                        # Conservative: stop outreach on any incoming message from a known contact.
+                        c.execute("UPDATE leads SET stage='replied' WHERE email=? AND stage NOT IN ('unsubscribed','declined','customer','closed')",(addr,))
+                        c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved','queued')",(addr,))
+                    found+=1
             c.execute("INSERT INTO meta VALUES('inbox_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(now(),))
     return found
 
@@ -264,23 +274,30 @@ def smtp_connection(host=None, port=None, timeout=30):
             yield client
 
 
-def send(i):
+def send(i,automatic=False):
     if setting('LIVE_SEND','false').lower()!='true': raise ValueError('Live send disabled. Set LIVE_SEND=true only after testing and compliance review.')
     if not setting('SMTP_USER') or not setting('SMTP_PASSWORD'): raise ValueError('SMTP credentials missing')
     if setting('IMAP_USER').lower()!=setting('SMTP_USER').lower(): raise ValueError('Use the same dedicated address for SMTP and IMAP')
     with LOCK:
-        sync_inbox()
+        if not automatic: sync_inbox()
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             d=c.execute('SELECT * FROM drafts WHERE id=?',(i,)).fetchone()
-            if not d or d['status']!='approved': raise ValueError('Draft needs explicit approval')
+            if not d or d['status']!=('queued' if automatic else 'approved'): raise ValueError('Draft is not authorized')
+            if re.search(r'\[[^\]]+\]|contact@tradeintel\.ai\b',d['body'],re.I):
+                raise ValueError('Replace placeholders or incorrect contact details before sending')
             l=get_lead(c,d['lead_id'])
             if not allowed(c,l): raise ValueError('Lead is no longer eligible')
-            midnight=datetime.now(IST).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc).isoformat(timespec='seconds')
-            n=c.execute("SELECT count(*) AS total FROM drafts WHERE status IN ('sent','sending','uncertain') AND sent_at>=?",(midnight,)).fetchone()['total']
-            if n>=min(20,max(1,int(setting('DAILY_SEND_LIMIT','10')))): raise ValueError('Daily send cap reached')
+            if automatic:
+                if not campaigns.settings(c)['enabled'] or setting('CRON_PAUSED').lower()=='true':
+                    raise ValueError('Automatic delivery paused')
+                if (d['subject'],d['body'])!=campaigns.template(d['purpose']) or (l['id'],l['kind'],d['purpose']) not in campaigns.audience(sys.modules[__name__],c):
+                    raise ValueError('Message or eligibility changed')
+            campaigns.check_limit(sys.modules[__name__],c,l['kind'])
             mid=make_msgid(); c.execute("UPDATE drafts SET status='sending',sent_at=?,message_id=? WHERE id=?",(now(),mid,i))
             msg=EmailMessage(); msg['From']=setting('SMTP_USER'); msg['To']=l['email']; msg['Subject']=d['subject']; msg['Date']=formatdate(localtime=False); msg['Message-ID']=mid
+            if valid_email(setting('SMTP_USER')):
+                msg['List-Unsubscribe']='<mailto:'+setting('SMTP_USER')+'?subject=unsubscribe>'
             msg.set_content(d['body']+FOOTER)
         try:
             with smtp_connection() as s:
@@ -338,6 +355,9 @@ def _cycle(research=True):
     with db() as c:
         leads=[dict(x) for x in c.execute("SELECT * FROM leads WHERE verified=1 AND eligible=1 AND stage IN ('new','contacted') ORDER BY score DESC LIMIT 100")]
         events={l['id']:{x['event'] for x in c.execute('SELECT event FROM events WHERE lead_id=?',(l['id'],))} for l in leads}
+    with db() as c:
+        if campaigns.settings(c)['enabled']:
+            leads=[]  # Scheduled delivery owns new drafts while automation is enabled.
     made=[]
     for l in leads:
         daily.check_budget()
@@ -399,7 +419,7 @@ def home(): return (ROOT/'dashboard.html').read_text(encoding='utf-8')
 def state():
     with db() as c:
         last=c.execute("SELECT value FROM meta WHERE key='daily'").fetchone()
-        return {'schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
+        return {'campaign':campaigns.summary(sys.modules[__name__],c),'paused':setting('CRON_PAUSED').lower()=='true','schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
                 'last':json.loads(last['value']) if last else {},
                 'mail_configured':all(setting(k) for k in ('SMTP_USER','SMTP_PASSWORD','IMAP_USER','IMAP_PASSWORD')),
                 'suggestions':{r['lead']:dict(r) for r in c.execute("SELECT * FROM research WHERE address!='' AND address NOT IN (SELECT email FROM suppress)")},
@@ -433,7 +453,7 @@ def stage(i:int,x:StageIn):
                 stop_contact(c,l['email'],'Manual opt-out')
             else:
                 if l['stage']=='unsubscribed': raise ValueError('Suppressed contact cannot be reopened')
-                c.execute('UPDATE leads SET stage=? WHERE id=?',(x.stage,i)); c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved')",(i,))
+                c.execute('UPDATE leads SET stage=? WHERE id=?',(x.stage,i)); c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved','queued')",(i,))
         return True
     return attempt(f)
 @app.post('/api/leads/{i}/draft/{purpose}',dependencies=[Depends(auth)])
@@ -497,6 +517,54 @@ def check_mail():
             reason='The IMAP server did not complete the session. Verify the server address and retry.'
         raise HTTPException(502,f'SMTP passed. IMAP failed during {stage}. {reason}') from None
     return 'SMTP login and read-only inbox access passed. No email sent.'
+
+class CampaignSettings(BaseModel):
+    enabled: bool
+    expand: bool=False
+    b2b: int=Field(110,ge=0,le=250)
+    b2c: int=Field(110,ge=0,le=250)
+
+
+@app.post('/api/campaign',dependencies=[Depends(auth)])
+def configure_campaign(x:CampaignSettings):
+    if x.enabled:
+        if setting('LIVE_SEND').lower()!='true' or setting('CRON_PAUSED').lower()=='true':
+            raise HTTPException(409,'Set LIVE_SEND=true and CRON_PAUSED=false before enabling')
+        check_mail()
+    with db() as c:
+        campaigns.write(c,'campaign',x.model_dump())
+    return 'Automatic delivery enabled' if x.enabled else 'Automatic delivery paused'
+
+
+@app.post('/api/dispatch')
+def dispatch(authorization:str=Header(default='')):
+    secret=setting('CRON_SECRET')
+    if not secret or secret==setting('DASHBOARD_TOKEN') or not secrets.compare_digest(authorization,'Bearer '+secret):
+        raise HTTPException(401,'Invalid scheduler credentials')
+    if setting('VERCEL') and setting('VERCEL_ENV')!='production':
+        raise HTTPException(403,'Production only')
+    report=campaigns.dispatch(sys.modules[__name__])
+    if report['status']=='stopped':
+        raise HTTPException(503,'Delivery stopped. Check dashboard.')
+    return report
+
+
+@app.post('/api/import',dependencies=[Depends(auth)])
+def import_contacts(rows:list[LeadIn]):
+    if not 1<=len(rows)<=500 or any(not (r.verified and r.eligible and r.notes.strip() and valid_email(r.email.strip())) for r in rows):
+        raise HTTPException(400,'Supply 1 to 500 verified contacts with permission evidence')
+    added=0
+    skipped=[]
+    for n,r in enumerate(rows,1):
+        try:
+            if add_lead(r)[1]:
+                added+=1
+            else:
+                skipped.append(n)
+        except (ValueError,sqlite3.IntegrityError):
+            skipped.append(n)
+    return dict(added=added,skipped_rows=skipped)
+
 
 @app.post('/api/sync',dependencies=[Depends(auth)])
 def sync(): return attempt(sync_inbox)

@@ -4,10 +4,14 @@
 
 An approval-first B2B and B2C sales workspace for https://www.tradeintelai.in. It is a working MVP, not a hosted service or a guarantee of sales. All outbound sending and social publishing remain under the operator's control. No API credentials or real leads are bundled.
 
+## [Enable scheduled outreach and import contacts](DELIVERY.md)
+
+The instructions below describe manual mode unless stated otherwise. Automatic delivery is a separate opt-in workflow with its own audience limits.
+
 ## What works
 
 - B2B research: Brave Search finds public business pages, stores title, URL and description, deduplicates by URL and email, and scores potential fit using transparent keyword rules. A person must confirm relevance, public business contact and outreach eligibility before drafting. It does not scrape LinkedIn or harvest private contact details.
-- Outreach: Groq, Meta, Ollama Cloud or Gemini optionally prepares email bodies using business name and public source URL; otherwise templates work offline. The model does not visit the source page itself or verify the business. Manual review and editing are required. One initial email and one follow-up per B2B prospect, at least five days apart by default. Every email requires approval and explicit send. A verified contact and recorded lawful basis are mandatory.
+- Outreach: Groq, Meta, Ollama Cloud or Gemini optionally prepares email bodies using business name and public source URL; otherwise templates work offline. The model does not visit the source page itself or verify the business. Manual review and editing are required. One initial email and one follow-up per B2B prospect, at least five days apart by default. Manual drafts require approval and explicit send. A verified contact and recorded lawful basis are mandatory.
 - B2C intent: search for public discussions and prepare helpful public replies for review. No automated unsolicited DMs or social posting.
 - B2C lifecycle: add consented customers, record registered, checkout abandoned, Gold purchased/expiring and subscription events. Draft relevant onboarding, checkout help or upgrade messages. Each purpose can be drafted once per contact. Purchases cancel conflicting drafts, and subscription purchases stop acquisition outreach. No live connection to TradeIntel's DB/payment gateway is included.
 - Inbox: IMAP reads the last 30 days of message headers from a dedicated mailbox, stops pending outreach on inbound replies from known contacts and records obvious subject-line opt-outs. It does not analyze message bodies; review inbox, bounces and other opt-outs manually. It is intentionally conservative and may stop outreach for older or unrelated messages.
@@ -45,7 +49,7 @@ Restart the app after editing `.env`. Click **Discover business prospects**. Ope
 
 Use a dedicated authorized outreach mailbox, not a personal inbox. Configure `SMTP_USER`, `SMTP_PASSWORD`, `IMAP_USER`, `IMAP_PASSWORD`, host and port. Gmail app passwords are available only on eligible accounts; enable 2-step verification if appropriate and use a supported app password, not your normal password. If your organization requires OAuth, this version needs an OAuth adapter before it can send. Review provider restrictions on promotional mail, applicable laws and deliverability requirements (SPF/DKIM/DMARC). Use a provider that permits your specific outreach. Verify domain/identity, opt-out handling and test with your own consenting address. Only then switch `LIVE_SEND=true` and restart.
 
-Prepare a draft, edit it, approve the saved version and click Send. A separate confirmation precedes each email. The app syncs inbox headers before each live send. The hard cap is 20/day and the default is 10/day, not a recommendation to send that many. No automatic retry of uncertain deliveries; check Sent manually. This system is not a bulk-mail platform. Remove/stop recipients immediately if they object. If a provider does not permit this use, do not enable sending.
+Prepare a draft, edit it, approve the saved version and click Send. A separate confirmation precedes each email. The app syncs inbox headers before each live send. Before campaign limits are saved the manual cap is 20/day and the default is 10/day, not a recommendation to send that many. No automatic retry of uncertain deliveries; check Sent manually. This system is not a bulk-mail platform. Remove/stop recipients immediately if they object. If a provider does not permit this use, do not enable sending.
 
 ## 4. Daily autonomous draft/research loop
 
@@ -111,7 +115,7 @@ This software is not a compliance determination. Verify actual TradeIntel functi
 
 ## Dedicated mailbox
 
-Run python setup_mail.py from the project directory in a private terminal. It tests encrypted SMTP and IMAP using one mailbox or application password, then saves the settings locally with delivery off. OAuth-only mailboxes need a different adapter. Restart the dashboard after changes. Test with your own consenting address before external outreach. Each email still needs approval and an explicit send.
+Run python setup_mail.py from the project directory in a private terminal. It tests encrypted SMTP and IMAP using one mailbox or application password, then saves the settings locally with delivery off. OAuth-only mailboxes need a different adapter. Restart the dashboard after changes. Test with your own consenting address before external outreach. Manual drafts still need approval and an explicit send.
 
 ## Run on a Linux VM with Docker Compose
 

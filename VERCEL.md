@@ -1,5 +1,7 @@
 ## Deploy on Vercel
 
+For the optional scheduled delivery workflow, see [Automatic outreach](DELIVERY.md). The daily research endpoint itself never sends mail.
+
 Use a Vercel plan that permits commercial use. The Hobby plan is personal and non-commercial. Database hosting, search and model usage can have separate charges.
 
 ### 1. Import and configure
