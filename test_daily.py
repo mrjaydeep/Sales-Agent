@@ -1,0 +1,26 @@
+import unittest
+from unittest.mock import patch
+import daily
+
+class DailyTests(unittest.TestCase):
+    def test_public_role_only(self):
+        rows=[dict(url='https://other.org',description='info@school.in'),
+              dict(url='https://school.in',description='person@school.in sales@other.org')]
+        self.assertEqual(daily.candidate('school.in',rows),('',''))
+        rows.append(dict(url='https://www.school.in/contact',description='<b>Info</b>@school.in'))
+        self.assertEqual(daily.candidate('school.in',rows),('info@school.in',rows[-1]['url']))
+
+    def test_once(self):
+        import tempfile, os
+        import app as a
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = patch.object(a,'DB',os.path.join(tmp.name,'schedule.db'))
+        db.start()
+        self.addCleanup(db.stop)
+        a.init()
+        with patch.dict(a.os.environ,RUN_AT='00:00'), patch.object(a,'run_cycle',return_value={'errors':[]}) as run:
+            daily.tick(a)
+            daily.tick(a)
+            run.assert_called_once_with(True)
+            self.assertEqual(a.state()['last']['status'],'finished')

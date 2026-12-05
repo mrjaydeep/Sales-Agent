@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: tradeintel-growth
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    healthCheckPath: /
+    disk:
+      name: growth-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "8008"
+      - key: DASHBOARD_TOKEN
+        generateValue: true
+      - key: BRAVE_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: AUTO_RUN
+        value: "true"
+      - key: RUN_AT
+        value: "08:00"
+      - key: LIVE_SEND
+        value: "false"

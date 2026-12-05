@@ -1,0 +1,14 @@
+services:
+  agent:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8008:8008"
+    env_file: .env
+    environment:
+      GROWTH_DB: /data/growth.db
+      DASHBOARD_TOKEN: ${DASHBOARD_TOKEN:?Set a strong dashboard token in .env}
+    volumes:
+      - growth-data:/data
+volumes:
+  growth-data:
