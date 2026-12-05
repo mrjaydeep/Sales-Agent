@@ -467,13 +467,35 @@ def check_mail():
             smtp.login(user,setting('SMTP_PASSWORD'))
     except Exception:
         raise HTTPException(502,'SMTP login failed. Check server, encryption, port, third-party access and password.')
+    host=setting('IMAP_HOST','imap.secureserver.net')
+    stage='connecting'
     try:
-        with imaplib.IMAP4_SSL(setting('IMAP_HOST','imap.secureserver.net'),ssl_context=tls,timeout=15) as inbox:
+        with imaplib.IMAP4_SSL(host,port=993,ssl_context=tls,timeout=15) as inbox:
+            stage='login'
             inbox.login(setting('IMAP_USER'),setting('IMAP_PASSWORD'))
+            stage='opening the inbox'
             if inbox.select('INBOX',readonly=True)[0]!='OK':
                 raise ValueError('Inbox unavailable')
-    except Exception:
-        raise HTTPException(502,'SMTP passed. Check IMAP access, host and password.')
+            stage='logout'
+    except Exception as exc:
+        # Never return raw server responses, which can include sensitive details.
+        if isinstance(exc,ssl.SSLError):
+            reason='TLS verification or negotiation failed. Check IMAP_HOST and its certificate.'
+        elif isinstance(exc,TimeoutError):
+            reason='Connection timed out on TLS port 993. Check the server and network access.'
+        elif isinstance(exc,(OSError,imaplib.IMAP4.abort)):
+            reason='Network or server connection failed. Check IMAP_HOST and access to TLS port 993.'
+        elif stage=='login':
+            reason='IMAP login failed. Check third-party mailbox access.'
+            if setting('SMTP_PASSWORD')!=setting('IMAP_PASSWORD'):
+                reason+=' The two configured passwords differ. For GoDaddy Titan set IMAP_PASSWORD to the working SMTP password and redeploy.'
+            else:
+                reason+=' The configured passwords match. Confirm IMAP is enabled for this mailbox with your provider.'
+        elif stage=='opening the inbox':
+            reason='Login succeeded but read-only INBOX access failed. Check mailbox permissions.'
+        else:
+            reason='The IMAP server did not complete the session. Verify the server address and retry.'
+        raise HTTPException(502,f'SMTP passed. IMAP failed during {stage}. {reason}') from None
     return 'SMTP login and read-only inbox access passed. No email sent.'
 
 @app.post('/api/sync',dependencies=[Depends(auth)])

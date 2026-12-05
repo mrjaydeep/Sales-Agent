@@ -97,6 +97,16 @@ class GrowthTests(unittest.TestCase):
             inbox.select.return_value=('OK',[])
             response=client.post('/api/mail/check',headers={'Authorization':'Bearer test'})
             self.assertEqual(response.status_code,200)
+            check=lambda: client.post('/api/mail/check',headers={'Authorization':'Bearer test'}).json()['detail']
+            inbox.login.side_effect=app.imaplib.IMAP4.error('private server response')
+            self.assertIn('passwords match',check())
+            with patch.dict(os.environ,IMAP_PASSWORD='different'):
+                detail=check()
+                self.assertIn('passwords differ',detail)
+                self.assertNotIn('private server response',detail)
+            inbox.login.side_effect=None
+            imap.side_effect=TimeoutError()
+            self.assertIn('timed out',check())
             inbox.select.assert_called_once_with('INBOX',readonly=True)
             self.assertEqual(smtp.call_args.args[1],465)
             smtp.return_value.__enter__.return_value.starttls.assert_not_called()
