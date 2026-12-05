@@ -1,10 +1,9 @@
 """Configure the dedicated mailbox locally after testing both logins. Sends no mail."""
 import getpass
 import imaplib
-import smtplib
 import ssl
 from dotenv import set_key
-from app import ROOT, valid_email, setting
+from app import ROOT, valid_email, setting, smtp_connection
 
 
 def main():
@@ -12,15 +11,14 @@ def main():
     address = input(f'TradeIntel mailbox address [{default}]: ').strip() or default
     if not valid_email(address):
         raise SystemExit('Invalid email address')
-    smtp = input('SMTP STARTTLS host [smtp.titan.email]: ').strip() or 'smtp.titan.email'
-    port = int(input('SMTP port [587]: ') or '587')
-    imap = input('IMAP TLS host [imap.titan.email]: ').strip() or 'imap.titan.email'
-    password = getpass.getpass('Mailbox app password (hidden): ')
+    smtp = input('SMTP host [smtpout.secureserver.net]: ').strip() or 'smtpout.secureserver.net'
+    port = int(input('SMTP port [465]: ') or '465')
+    imap = input('IMAP TLS host [imap.secureserver.net]: ').strip() or 'imap.secureserver.net'
+    password = getpass.getpass('Mailbox or application password (hidden): ')
     if not password:
         raise SystemExit('Missing app password')
     tls = ssl.create_default_context()
-    with smtplib.SMTP(smtp, port, timeout=30) as client:
-        client.starttls(context=tls)
+    with smtp_connection(smtp, port) as client:
         client.login(address,password)
     with imaplib.IMAP4_SSL(imap,ssl_context=tls,timeout=30) as client:
         client.login(address,password)

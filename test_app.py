@@ -64,7 +64,7 @@ class GrowthTests(unittest.TestCase):
             self.assertEqual(len(app.find_intent('test')),1);self.assertEqual(len(app.find_intent('test')),0)
     def test_06_approval_gate(self):
         i=self.lead(addr='live@example.com');d=app.draft(i)
-        with patch.dict(os.environ,{'LIVE_SEND':'true','SMTP_USER':'sender@example.com','SMTP_PASSWORD':'test','IMAP_USER':'sender@example.com'}),patch.object(app,'sync_inbox',return_value=0),patch.object(app.smtplib,'SMTP') as smtp:
+        with patch.dict(os.environ,{'SMTP_PORT':'587','LIVE_SEND':'true','SMTP_USER':'sender@example.com','SMTP_PASSWORD':'test','IMAP_USER':'sender@example.com'}),patch.object(app,'sync_inbox',return_value=0),patch.object(app.smtplib,'SMTP') as smtp:
             with self.assertRaises(ValueError):app.send(d)
             smtp.assert_not_called();app.approve(d);self.assertTrue(app.send(d));self.assertTrue(smtp.called)
             with self.assertRaises(ValueError):app.send(d)
@@ -91,13 +91,15 @@ class GrowthTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         client=TestClient(app.app)
         with patch.dict(os.environ,DASHBOARD_TOKEN='test',SMTP_USER='demo@example.org',
-                        IMAP_USER='demo@example.org',SMTP_PASSWORD='fake',IMAP_PASSWORD='fake'), patch.object(app.smtplib,'SMTP') as smtp, patch.object(app.imaplib,'IMAP4_SSL') as imap:
+                        SMTP_PORT='465',IMAP_USER='demo@example.org',SMTP_PASSWORD='fake',IMAP_PASSWORD='fake'), patch.object(app.smtplib,'SMTP_SSL') as smtp, patch.object(app.imaplib,'IMAP4_SSL') as imap:
             self.assertEqual(client.post('/api/mail/check').status_code,401)
             inbox=imap.return_value.__enter__.return_value
             inbox.select.return_value=('OK',[])
             response=client.post('/api/mail/check',headers={'Authorization':'Bearer test'})
             self.assertEqual(response.status_code,200)
             inbox.select.assert_called_once_with('INBOX',readonly=True)
+            self.assertEqual(smtp.call_args.args[1],465)
+            smtp.return_value.__enter__.return_value.starttls.assert_not_called()
             smtp.return_value.__enter__.return_value.send_message.assert_not_called()
 
     def test_07_http(self):

@@ -226,7 +226,7 @@ def sync_inbox():
     user=setting('IMAP_USER'); password=setting('IMAP_PASSWORD')
     if not user or not password: raise ValueError('Configure IMAP_USER and IMAP_PASSWORD for a dedicated outreach mailbox')
     found=0
-    with LOCK, imaplib.IMAP4_SSL(setting('IMAP_HOST','imap.titan.email'),ssl_context=ssl.create_default_context(),timeout=30) as m:
+    with LOCK, imaplib.IMAP4_SSL(setting('IMAP_HOST','imap.secureserver.net'),ssl_context=ssl.create_default_context(),timeout=30) as m:
         m.login(user,password); status,_=m.select('INBOX',readonly=True)
         if status!='OK': raise ValueError('Unable to open inbox')
         # Search from the last 30 days. No inbox message body is sent to an LLM.
@@ -250,6 +250,20 @@ def sync_inbox():
             c.execute("INSERT INTO meta VALUES('inbox_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(now(),))
     return found
 
+@contextmanager
+def smtp_connection(host=None, port=None, timeout=30):
+    host = host or setting('SMTP_HOST','smtpout.secureserver.net')
+    port = int(port or setting('SMTP_PORT','465'))
+    tls = ssl.create_default_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(host,port,timeout=timeout,context=tls) as client:
+            yield client
+    else:
+        with smtplib.SMTP(host,port,timeout=timeout) as client:
+            client.starttls(context=tls)
+            yield client
+
+
 def send(i):
     if setting('LIVE_SEND','false').lower()!='true': raise ValueError('Live send disabled. Set LIVE_SEND=true only after testing and compliance review.')
     if not setting('SMTP_USER') or not setting('SMTP_PASSWORD'): raise ValueError('SMTP credentials missing')
@@ -269,8 +283,8 @@ def send(i):
             msg=EmailMessage(); msg['From']=setting('SMTP_USER'); msg['To']=l['email']; msg['Subject']=d['subject']; msg['Date']=formatdate(localtime=False); msg['Message-ID']=mid
             msg.set_content(d['body']+FOOTER)
         try:
-            with smtplib.SMTP(setting('SMTP_HOST','smtp.titan.email'),int(setting('SMTP_PORT','587')),timeout=30) as s:
-                s.ehlo(); s.starttls(context=ssl.create_default_context()); s.ehlo(); s.login(setting('SMTP_USER'),setting('SMTP_PASSWORD')); s.send_message(msg)
+            with smtp_connection() as s:
+                s.login(setting('SMTP_USER'),setting('SMTP_PASSWORD')); s.send_message(msg)
         except Exception:
             with db() as c: c.execute("UPDATE drafts SET status='uncertain',error='Check Sent folder before any manual retry' WHERE id=?",(i,))
             raise ValueError('Delivery uncertain. Check Sent folder; no automatic retry.')
@@ -449,13 +463,12 @@ def check_mail():
         raise HTTPException(400,'Configure matching SMTP and IMAP accounts and both passwords.')
     tls=ssl.create_default_context()
     try:
-        with smtplib.SMTP(setting('SMTP_HOST','smtp.titan.email'),int(setting('SMTP_PORT','587')),timeout=15) as smtp:
-            smtp.starttls(context=tls)
+        with smtp_connection(timeout=15) as smtp:
             smtp.login(user,setting('SMTP_PASSWORD'))
     except Exception:
-        raise HTTPException(502,'SMTP login failed. Check STARTTLS, port, third-party access and password.')
+        raise HTTPException(502,'SMTP login failed. Check server, encryption, port, third-party access and password.')
     try:
-        with imaplib.IMAP4_SSL(setting('IMAP_HOST','imap.titan.email'),ssl_context=tls,timeout=15) as inbox:
+        with imaplib.IMAP4_SSL(setting('IMAP_HOST','imap.secureserver.net'),ssl_context=tls,timeout=15) as inbox:
             inbox.login(setting('IMAP_USER'),setting('IMAP_PASSWORD'))
             if inbox.select('INBOX',readonly=True)[0]!='OK':
                 raise ValueError('Inbox unavailable')

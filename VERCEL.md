@@ -42,17 +42,19 @@ Use the Vercel cron Run action and inspect function logs and the dashboard after
 
 Each invocation has a 300-second limit. The agent stops starting slow operations after 150 seconds to leave time for in-flight work. Review failed or partial runs and retry manually. An interrupted run can be reclaimed after ten minutes. A manual retry can repeat content generation. Daily research prepares drafts and never sends automatically. Before enabling delivery, configure the dedicated SMTP and IMAP mailbox in Production and verify connectivity with a consenting test address. Keep the dashboard token private and use deployment access controls where available.
 
-### Titan Mail
+### GoDaddy Professional Email powered by Titan
 
-Enable third-party access in Titan. Enable two-factor authentication and generate a dedicated application password under Preferences > Security & Access. See [Titan's instructions](https://support.titan.email/hc/en-us/articles/59899461438233-Application-Password-in-Titan-for-Third-Party-Clients). For the standard Titan servers, set these Production variables. Use the regional servers listed in your account if different.
+For this mailbox, use [GoDaddy's client settings](https://www.godaddy.com/en-in/help/use-imap-settings-to-add-my-professional-email-powered-by-titan-to-a-client-32204) in Vercel Production.
 
 ```
-SMTP_HOST=smtp.titan.email
-SMTP_PORT=587
+SMTP_HOST=smtpout.secureserver.net
+SMTP_PORT=465
 SMTP_USER=support@tradeintelai.in
-IMAP_HOST=imap.titan.email
+IMAP_HOST=imap.secureserver.net
 IMAP_USER=support@tradeintelai.in
 LIVE_SEND=false
 ```
 
-Set SMTP_PASSWORD and IMAP_PASSWORD separately to the same application password. Redeploy and click **Test mailbox** after connecting. This checks SMTP STARTTLS and read-only IMAP over TLS on port 993 without sending. It cannot verify delivery. For an actual test, enable LIVE_SEND, redeploy and explicitly approve and send a single draft to your own address. Check replies and opt-outs manually. The inbox sync reads headers from the past 30 days, including unrelated support messages, and may stop outreach when a known contact writes to support.
+Set SMTP_PASSWORD and IMAP_PASSWORD as sensitive variables using the mailbox password. Keep credentials out of Git and chat. Redeploy and click **Test mailbox**. This checks encrypted SMTP login and read-only IMAP access on port 993 without sending. For a controlled delivery test, enable LIVE_SEND, redeploy and explicitly approve and send a single draft to your own address. Review replies and opt-outs manually. Inbox sync checks recent headers and can stop outreach on unrelated support messages from known contacts.
+
+Port 465 uses implicit TLS. Other ports require STARTTLS, including 587 for standard Titan accounts using smtp.titan.email and imap.titan.email.

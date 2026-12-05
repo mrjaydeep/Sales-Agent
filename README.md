@@ -111,7 +111,7 @@ This software is not a compliance determination. Verify actual TradeIntel functi
 
 ## Dedicated mailbox
 
-Run python setup_mail.py from the project directory in a private terminal. It tests SMTP STARTTLS and IMAP TLS using one app password, then saves the settings locally with delivery off. OAuth-only mailboxes need a different adapter. Restart the dashboard after changes. Test with your own consenting address before external outreach. Each email still needs approval and an explicit send.
+Run python setup_mail.py from the project directory in a private terminal. It tests encrypted SMTP and IMAP using one mailbox or application password, then saves the settings locally with delivery off. OAuth-only mailboxes need a different adapter. Restart the dashboard after changes. Test with your own consenting address before external outreach. Each email still needs approval and an explicit send.
 
 ## Run on a Linux VM with Docker Compose
 
