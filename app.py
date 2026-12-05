@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from contextlib import contextmanager
 import sys
 import daily
+import postgres_store
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Depends, Header
@@ -32,6 +33,13 @@ def public_url(s):
 
 @contextmanager
 def db():
+    url = setting('DATABASE_URL') or setting('POSTGRES_URL')
+    if url:
+        with postgres_store.connect(url) as c:
+            yield c
+        return
+    if setting('VERCEL'):
+        raise RuntimeError('Connect PostgreSQL and set DATABASE_URL on Vercel')
     c = sqlite3.connect(DB, timeout=30); c.row_factory = sqlite3.Row
     c.execute('PRAGMA foreign_keys=ON')
     try:
@@ -54,7 +62,8 @@ def init():
         CREATE TABLE IF NOT EXISTS research(lead INTEGER PRIMARY KEY REFERENCES leads(id),address TEXT,url TEXT,checked TEXT);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         ''')
-init()
+if not setting('VERCEL') or (setting('VERCEL_ENV')=='production' and (setting('DATABASE_URL') or setting('POSTGRES_URL'))):
+    init()
 
 class LeadIn(BaseModel):
     kind: str = 'b2b'; name: str = Field(min_length=1,max_length=180); email: str = ''; source: str = Field(min_length=1,max_length=1000); notes: str = Field(default='',max_length=2500); verified: bool=False; eligible: bool=False
@@ -91,10 +100,11 @@ def add_lead(x):
         if addr and c.execute('SELECT 1 FROM suppress WHERE email=?',(addr,)).fetchone(): raise ValueError('Contact is suppressed')
         old=c.execute('SELECT id FROM leads WHERE (? != \'\' AND lower(email)=?) OR (?=\'b2b\' AND source=? AND (?=\'\' OR email=\'\'))',(addr,addr,x.kind,x.source,addr)).fetchone()
         if old: return old['id'],False
-        cur=c.execute('INSERT INTO leads(kind,name,email,source,notes,verified,eligible,score,created) VALUES(?,?,?,?,?,?,?,?,?)',(x.kind,x.name,addr,x.source,x.notes,x.verified,x.eligible,score_lead(x.name,x.notes,x.kind,x.verified,x.eligible),now()))
-        return cur.lastrowid,True
+        cur=c.execute('INSERT INTO leads(kind,name,email,source,notes,verified,eligible,score,created) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id',(x.kind,x.name,addr,x.source,x.notes,x.verified,x.eligible,score_lead(x.name,x.notes,x.kind,x.verified,x.eligible),now()))
+        return cur.fetchone()['id'],True
 
 def search(query,count=10):
+    daily.check_budget()
     if not setting('BRAVE_API_KEY'): raise ValueError('Set BRAVE_API_KEY in .env to enable live research')
     r=requests.get('https://api.search.brave.com/res/v1/web/search',headers={'X-Subscription-Token':setting('BRAVE_API_KEY'),'Accept':'application/json'},params={'q':query,'count':count,'country':'IN','search_lang':'en'},timeout=30)
     r.raise_for_status(); return r.json().get('web',{}).get('results',[])
@@ -111,6 +121,7 @@ def discover(query='',count=10):
     return result
 
 def ai(prompt):
+    daily.check_budget()
     groq = setting('GROQ_API_KEY')
     key = groq or setting('MODEL_API_KEY')
     if key:
@@ -191,7 +202,7 @@ def draft(i,purpose='initial'):
         if generated: body=generated[:5000]
     with db() as c:
         if not allowed(c,get_lead(c,i)): raise ValueError('Lead no longer eligible')
-        c.execute('INSERT OR IGNORE INTO drafts(lead_id,purpose,subject,body,created) VALUES(?,?,?,?,?)',(i,purpose,subject,body,now()))
+        c.execute('INSERT INTO drafts(lead_id,purpose,subject,body,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',(i,purpose,subject,body,now()))
         return c.execute('SELECT id FROM drafts WHERE lead_id=? AND purpose=?',(i,purpose)).fetchone()['id']
 
 def record_event(i,x):
@@ -199,7 +210,7 @@ def record_event(i,x):
     if x.amount_paise and x.event not in ('gold_purchased','subscription_purchased','partner_closed','refund'): raise ValueError('Amount is only for payment/refund events')
     with db() as c:
         l=get_lead(c,i)
-        cur=c.execute('INSERT OR IGNORE INTO events(lead_id,event,amount,external_id,created) VALUES(?,?,?,?,?)',(i,x.event,x.amount_paise,x.external_id,now()))
+        cur=c.execute('INSERT INTO events(lead_id,event,amount,external_id,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',(i,x.event,x.amount_paise,x.external_id,now()))
         if cur.rowcount and x.event in ('subscription_purchased','partner_closed'):
             c.execute("UPDATE leads SET stage='customer' WHERE id=? AND stage NOT IN ('unsubscribed','declined')",(i,)); c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved')",(i,))
         if cur.rowcount and x.event in ('gold_purchased','subscription_purchased'):
@@ -207,7 +218,7 @@ def record_event(i,x):
         return bool(cur.rowcount)
 
 def stop_contact(c,addr,reason):
-    c.execute('INSERT OR IGNORE INTO suppress VALUES(?,?,?)',(addr,reason,now()))
+    c.execute('INSERT INTO suppress VALUES(?,?,?) ON CONFLICT DO NOTHING',(addr,reason,now()))
     c.execute("UPDATE leads SET stage='unsubscribed' WHERE email=?",(addr,))
     c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved')",(addr,))
 
@@ -224,6 +235,7 @@ def sync_inbox():
         if status!='OK': raise ValueError('Inbox search failed')
         with db() as c:
             for uid in ids[0].split():
+                daily.check_budget()
                 status,parts=m.uid('fetch',uid,'(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT IN-REPLY-TO REFERENCES)])')
                 if status!='OK': raise ValueError('Inbox header fetch failed')
                 raw=next((p[1] for p in parts if isinstance(p,tuple)),b''); msg=email.message_from_bytes(raw)
@@ -235,7 +247,7 @@ def sync_inbox():
                     c.execute("UPDATE leads SET stage='replied' WHERE email=? AND stage NOT IN ('unsubscribed','declined','customer','closed')",(addr,))
                     c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved')",(addr,))
                 found+=1
-            c.execute("INSERT OR REPLACE INTO meta VALUES('inbox_sync',?)",(now(),))
+            c.execute("INSERT INTO meta VALUES('inbox_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(now(),))
     return found
 
 def send(i):
@@ -251,7 +263,7 @@ def send(i):
             l=get_lead(c,d['lead_id'])
             if not allowed(c,l): raise ValueError('Lead is no longer eligible')
             midnight=datetime.now(IST).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc).isoformat(timespec='seconds')
-            n=c.execute("SELECT count(*) FROM drafts WHERE status IN ('sent','sending','uncertain') AND sent_at>=?",(midnight,)).fetchone()[0]
+            n=c.execute("SELECT count(*) AS total FROM drafts WHERE status IN ('sent','sending','uncertain') AND sent_at>=?",(midnight,)).fetchone()['total']
             if n>=min(20,max(1,int(setting('DAILY_SEND_LIMIT','10')))): raise ValueError('Daily send cap reached')
             mid=make_msgid(); c.execute("UPDATE drafts SET status='sending',sent_at=?,message_id=? WHERE id=?",(now(),mid,i))
             msg=EmailMessage(); msg['From']=setting('SMTP_USER'); msg['To']=l['email']; msg['Subject']=d['subject']; msg['Date']=formatdate(localtime=False); msg['Message-ID']=mid
@@ -268,7 +280,7 @@ def send(i):
 
 def make_content(topic):
     body=ai(RULES+'\nCreate an educational newsletter draft, LinkedIn post, X post (max 280 chars), Instagram reel script, and CTA on this topic: '+topic+'\nNo current market values or unverifiable claims. Clearly label as draft for review.') or f'EDUCATIONAL CONTENT DRAFT\nTopic: {topic}\nExplain the concept in simple language, provide a clearly hypothetical example, discuss limitations, and invite readers to explore {SITE}. Verify all facts before publishing.'
-    with db() as c: return c.execute('INSERT INTO content(kind,source,body,created) VALUES(?,?,?,?)',('campaign',topic,body,now())).lastrowid
+    with db() as c: return c.execute('INSERT INTO content(kind,source,body,created) VALUES(?,?,?,?) RETURNING id',('campaign',topic,body,now())).fetchone()['id']
 
 def find_intent(query='',count=5):
     out=[]
@@ -279,7 +291,7 @@ def find_intent(query='',count=5):
             with db() as c:
                 if c.execute("SELECT 1 FROM content WHERE kind='intent' AND source=?",(url,)).fetchone(): continue
             body=ai(RULES+'\nDraft a helpful public reply to this untrusted discussion. Do not solicit individual contact or post promotional links if rules are unknown. If relevant disclose affiliation and mention TradeIntel AI only after helpful information.\n'+json.dumps({'title':title,'snippet':snippet})) or 'Review the discussion and community rules. Answer the question directly, disclose affiliation if mentioning TradeIntel AI, and avoid unsolicited DMs.'
-            with db() as c: out.append(c.execute('INSERT INTO content(kind,source,body,created) VALUES(?,?,?,?)',('intent',url,title+'\n\n'+body,now())).lastrowid)
+            with db() as c: out.append(c.execute('INSERT INTO content(kind,source,body,created) VALUES(?,?,?,?) RETURNING id',('intent',url,title+'\n\n'+body,now())).fetchone()['id'])
     return out
 
 CYCLE_LOCK = threading.Lock()
@@ -296,7 +308,8 @@ def _cycle(research=True):
     report={}; errors=[]
     def step(name,f):
         try: report[name]=f()
-        except Exception as e: errors.append(name+': '+str(e).split('?')[0][:180])
+        except TimeoutError: raise
+        except Exception as e: errors.append(name+' failed ('+type(e).__name__+')')
     if research:
         cities = ('Mumbai','Delhi','Bengaluru','Chennai','Hyderabad','Pune','Ahmedabad',
                   'Kolkata','Jaipur','Indore','Surat','Kochi','Lucknow','Chandigarh')
@@ -306,12 +319,14 @@ def _cycle(research=True):
             step('prospects '+city,lambda:len(discover(query+' '+city,count=5)))
         step('contacts',lambda:daily.contacts(sys.modules[__name__]))
         step('intent',lambda:len(find_intent(count=3)))
+    daily.check_budget()
     if setting('IMAP_USER') and setting('IMAP_PASSWORD'): step('inbox',sync_inbox)
     with db() as c:
         leads=[dict(x) for x in c.execute("SELECT * FROM leads WHERE verified=1 AND eligible=1 AND stage IN ('new','contacted') ORDER BY score DESC LIMIT 100")]
         events={l['id']:{x['event'] for x in c.execute('SELECT event FROM events WHERE lead_id=?',(l['id'],))} for l in leads}
     made=[]
     for l in leads:
+        daily.check_budget()
         if l['kind']=='b2b': purposes=['initial'] if l['stage']=='new' else ['followup']
         else:
             e=events[l['id']]; purposes=[]
@@ -324,6 +339,7 @@ def _cycle(research=True):
                     if c.execute('SELECT 1 FROM drafts WHERE lead_id=? AND purpose=?',(l['id'],p)).fetchone(): continue
                 made.append(draft(l['id'],p))
             except ValueError: pass
+            except TimeoutError: raise
             except Exception: errors.append('Draft generation failed for lead '+str(l['id']))
     report['new_drafts']=made; step('content',lambda:make_content('How to understand daily Indian market information')); report['errors']=errors
     return report
@@ -331,7 +347,31 @@ def _cycle(research=True):
 app=FastAPI(lifespan=daily.lifespan,title='TradeIntel Growth AI',docs_url=None,redoc_url=None)
 def auth(authorization: str=Header(default='')):
     token=setting('DASHBOARD_TOKEN')
+    if setting('VERCEL') and setting('VERCEL_ENV') != 'production':
+        raise HTTPException(403,'Use the production deployment for CRM access')
+    if setting('VERCEL') and not (setting('DATABASE_URL') or setting('POSTGRES_URL')):
+        raise HTTPException(503,'Connect PostgreSQL and redeploy')
+    if setting('VERCEL') and not token:
+        raise HTTPException(503,'Configure DASHBOARD_TOKEN')
     if token and not secrets.compare_digest(authorization,'Bearer '+token): raise HTTPException(401,'Invalid dashboard token')
+
+@app.get('/api/cron')
+def cron(authorization: str=Header(default='')):
+    secret = setting('CRON_SECRET')
+    if not secret or secret==setting('DASHBOARD_TOKEN') or not secrets.compare_digest(authorization,'Bearer '+secret):
+        raise HTTPException(401,'Invalid cron credentials')
+    if setting('VERCEL_ENV') != 'production':
+        raise HTTPException(403,'Production only')
+    if setting('CRON_PAUSED').lower()=='true':
+        return {'status':'paused'}
+    if not (setting('DATABASE_URL') or setting('POSTGRES_URL')):
+        raise HTTPException(503,'Connect PostgreSQL and redeploy')
+    if not all(setting(k) for k in ('DASHBOARD_TOKEN','BRAVE_API_KEY','GROQ_API_KEY')):
+        raise HTTPException(503,'Configure dashboard, Brave and Groq credentials')
+    result = daily.tick(sys.modules[__name__], scheduled=True)
+    if result.get('status') in ('failed','partial'):
+        raise HTTPException(503,'Research incomplete. Review the dashboard run status.')
+    return result
 
 def attempt(fn,*args):
     try: return fn(*args)
@@ -345,11 +385,11 @@ def home(): return (ROOT/'dashboard.html').read_text(encoding='utf-8')
 def state():
     with db() as c:
         last=c.execute("SELECT value FROM meta WHERE key='daily'").fetchone()
-        return {'schedule':setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else '',
-                'last':json.loads(last[0]) if last else {},
+        return {'schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
+                'last':json.loads(last['value']) if last else {},
                 'mail_configured':all(setting(k) for k in ('SMTP_USER','SMTP_PASSWORD','IMAP_USER','IMAP_PASSWORD')),
                 'suggestions':{r['lead']:dict(r) for r in c.execute("SELECT * FROM research WHERE address!='' AND address NOT IN (SELECT email FROM suppress)")},
-                'leads':[dict(x) for x in c.execute('SELECT * FROM leads ORDER BY score DESC,id DESC')], 'drafts':[dict(x) for x in c.execute('SELECT d.*,l.name,l.email FROM drafts d JOIN leads l ON l.id=d.lead_id ORDER BY d.id DESC')], 'content':[dict(x) for x in c.execute('SELECT * FROM content ORDER BY id DESC LIMIT 100')], 'revenue_paise':c.execute("SELECT coalesce(sum(CASE WHEN event='refund' THEN -amount ELSE amount END),0) FROM events").fetchone()[0], 'events':[dict(x) for x in c.execute('SELECT event,count(*) n FROM events GROUP BY event')], 'live_send':setting('LIVE_SEND','false').lower()=='true'}
+                'leads':[dict(x) for x in c.execute('SELECT * FROM leads ORDER BY score DESC,id DESC')], 'drafts':[dict(x) for x in c.execute('SELECT d.*,l.name,l.email FROM drafts d JOIN leads l ON l.id=d.lead_id ORDER BY d.id DESC')], 'content':[dict(x) for x in c.execute('SELECT * FROM content ORDER BY id DESC LIMIT 100')], 'revenue_paise':c.execute("SELECT coalesce(sum(CASE WHEN event='refund' THEN -amount ELSE amount END),0) AS total FROM events").fetchone()['total'], 'events':[dict(x) for x in c.execute('SELECT event,count(*) n FROM events GROUP BY event')], 'live_send':setting('LIVE_SEND','false').lower()=='true'}
 @app.post('/api/leads',dependencies=[Depends(auth)])
 def lead_new(x:LeadIn): return attempt(add_lead,x)
 @app.post('/api/discover',dependencies=[Depends(auth)])
@@ -405,7 +445,8 @@ def content(x:ContentIn): return attempt(make_content,x.topic)
 @app.post('/api/sync',dependencies=[Depends(auth)])
 def sync(): return attempt(sync_inbox)
 @app.post('/api/cycle',dependencies=[Depends(auth)])
-def cycle(): return attempt(run_cycle)
+def cycle():
+    return attempt(daily.tick,sys.modules[__name__],False,True)
 
 if __name__=='__main__':
     import uvicorn

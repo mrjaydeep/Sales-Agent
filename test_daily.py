@@ -12,7 +12,8 @@ class DailyTests(unittest.TestCase):
 
     def test_once(self):
         import tempfile, os
-        import app as a
+        import test_app
+        a = test_app.app
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = patch.object(a,'DB',os.path.join(tmp.name,'schedule.db'))

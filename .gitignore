@@ -3,3 +3,9 @@
 __pycache__/
 .venv/
 .pytest_cache/
+.vercel/
+.env.*
+!.env.example
+*.sqlite*
+*.dump
+*.sql

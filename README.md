@@ -1,6 +1,8 @@
 # TradeIntel Growth AI — v1
 
-A local, approval-first B2B and B2C sales workspace for https://www.tradeintelai.in. It is a working MVP, not a hosted service or a guarantee of sales. All outbound sending and social publishing remain under the operator's control. No API credentials or real leads are bundled.
+**[Deploy on Vercel, migrate the CRM and enable daily research](VERCEL.md)**
+
+An approval-first B2B and B2C sales workspace for https://www.tradeintelai.in. It is a working MVP, not a hosted service or a guarantee of sales. All outbound sending and social publishing remain under the operator's control. No API credentials or real leads are bundled.
 
 ## What works
 
@@ -9,7 +11,7 @@ A local, approval-first B2B and B2C sales workspace for https://www.tradeintelai
 - B2C intent: search for public discussions and prepare helpful public replies for review. No automated unsolicited DMs or social posting.
 - B2C lifecycle: add consented customers, record registered, checkout abandoned, Gold purchased/expiring and subscription events. Draft relevant onboarding, checkout help or upgrade messages. Each purpose can be drafted once per contact. Purchases cancel conflicting drafts, and subscription purchases stop acquisition outreach. No live connection to TradeIntel's DB/payment gateway is included.
 - Inbox: IMAP reads the last 30 days of message headers from a dedicated mailbox, stops pending outreach on inbound replies from known contacts and records obvious subject-line opt-outs. It does not analyze message bodies; review inbox, bounces and other opt-outs manually. It is intentionally conservative and may stop outreach for older or unrelated messages.
-- CRM: status, qualification, editable drafts, explicit approval, source tracking, manually recorded revenue and payment-event deduplication. All state persists in SQLite. Revenue is net of recorded refunds, not profit or independently reconciled payment data.
+- CRM: status, qualification, editable drafts, explicit approval, source tracking, manually recorded revenue and payment-event deduplication. State persists in SQLite locally or PostgreSQL on Vercel. Revenue is net of recorded refunds, not profit or independently reconciled payment data.
 - Content: optional Groq, Meta, Ollama Cloud or Gemini drafts an educational newsletter, LinkedIn/X content and reel script; without a provider it produces a writing brief. No current market data or social auto-publishing is integrated.
 - Daily runner: prepares research and drafts on a configured IST schedule while running. It does not send. After restart it may run again on the same day; lead and outreach deduplication are persistent, content drafts may repeat.
 

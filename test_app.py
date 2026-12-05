@@ -7,6 +7,8 @@ os.environ['MODEL_API_KEY']=''
 os.environ['GROQ_API_KEY']=''
 for key in ('IMAP_USER','IMAP_PASSWORD','SMTP_USER','SMTP_PASSWORD','BRAVE_API_KEY','AUTO_RUN'):
     os.environ[key]=''
+for key in ('DATABASE_URL','POSTGRES_URL','VERCEL','VERCEL_ENV','CRON_SECRET','DASHBOARD_TOKEN'):
+    os.environ[key]=''
 import app
 
 class GrowthTests(unittest.TestCase):
@@ -66,6 +68,25 @@ class GrowthTests(unittest.TestCase):
             with self.assertRaises(ValueError):app.send(d)
             smtp.assert_not_called();app.approve(d);self.assertTrue(app.send(d));self.assertTrue(smtp.called)
             with self.assertRaises(ValueError):app.send(d)
+    def test_vercel_security(self):
+        from fastapi.testclient import TestClient
+        client=TestClient(app.app)
+        with patch.dict(os.environ,VERCEL='1',VERCEL_ENV='production',CRON_SECRET='cron',
+                        DASHBOARD_TOKEN='dash',BRAVE_API_KEY='test',GROQ_API_KEY='test',CRON_PAUSED='false'):
+            self.assertEqual(client.get('/api/state').status_code,503)
+            self.assertEqual(client.get('/api/cron').status_code,401)
+            self.assertEqual(client.get('/api/cron',headers={'Authorization':'Bearer dash'}).status_code,401)
+            headers={'Authorization':'Bearer cron'}
+            with patch.dict(os.environ,DATABASE_URL='fixture'), patch.object(app.daily,'tick',return_value={'status':'finished'}) as tick:
+                self.assertEqual(client.get('/api/cron',headers=headers).status_code,200)
+                with patch.dict(os.environ,CRON_PAUSED='true'):
+                    self.assertEqual(client.get('/api/cron',headers=headers).json()['status'],'paused')
+                tick.assert_called_once()
+            with patch.dict(os.environ,DASHBOARD_TOKEN=''):
+                self.assertEqual(client.get('/api/state').status_code,503)
+            with self.assertRaises(RuntimeError):
+                with app.db(): pass
+
     def test_07_http(self):
         from fastapi.testclient import TestClient
         client=TestClient(app.app)
