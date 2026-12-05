@@ -4,16 +4,17 @@ import imaplib
 import smtplib
 import ssl
 from dotenv import set_key
-from app import ROOT, valid_email
+from app import ROOT, valid_email, setting
 
 
 def main():
-    address = input('TradeIntel mailbox address: ').strip()
+    default = setting('SMTP_USER')
+    address = input(f'TradeIntel mailbox address [{default}]: ').strip() or default
     if not valid_email(address):
         raise SystemExit('Invalid email address')
-    smtp = input('SMTP STARTTLS host [smtp.gmail.com]: ').strip() or 'smtp.gmail.com'
+    smtp = input('SMTP STARTTLS host [smtp.titan.email]: ').strip() or 'smtp.titan.email'
     port = int(input('SMTP port [587]: ') or '587')
-    imap = input('IMAP TLS host [imap.gmail.com]: ').strip() or 'imap.gmail.com'
+    imap = input('IMAP TLS host [imap.titan.email]: ').strip() or 'imap.titan.email'
     password = getpass.getpass('Mailbox app password (hidden): ')
     if not password:
         raise SystemExit('Missing app password')
