@@ -1,3 +1,4 @@
+import email.policy
 import hmac
 import os, re, json, sqlite3, smtplib, ssl, imaplib, email, secrets, threading
 from datetime import datetime, timedelta, timezone
@@ -249,6 +250,41 @@ def stop_contact(c,addr,reason):
     c.execute("UPDATE leads SET stage='unsubscribed' WHERE email=?",(addr,))
     c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved','queued')",(addr,))
 
+def handle_header(c,msg):
+    addr=parseaddr(msg.get('From',''))[1].lower()
+    subject=str(msg.get('Subject',''))
+    if addr and re.search(r'\b(unsubscribe|remove me|stop emailing|opt out)\b',subject,re.I):
+        if c.execute('SELECT 1 FROM leads WHERE email=?',(addr,)).fetchone():
+            stop_contact(c,addr,'Inbox subject opt-out')
+            return True
+    bounce=addr.split('@')[0] in ('mailer-daemon','postmaster')
+    if bounce:
+        # Only associate delivery notices with an exact outbound Message-ID.
+        refs=re.findall(r'<[^<>\s]+>',str(msg.get('In-Reply-To',''))+' '+str(msg.get('References','')))
+        for ref in refs:
+            row=c.execute('SELECT lead_id FROM drafts WHERE message_id=?',(ref,)).fetchone()
+            if row:
+                hold_reply(c,row['lead_id'],'delivery_notice')
+                return True
+        return False
+    lead=c.execute('SELECT id FROM leads WHERE email=?',(addr,)).fetchone() if addr else None
+    if not lead:
+        return False
+    auto=str(msg.get('Auto-Submitted','no')).lower()!='no' or re.search(r'out of office|automatic reply|auto.reply|vacation responder',subject,re.I)
+    hold_reply(c,lead['id'],'automatic_reply' if auto else 'reply_received')
+    return True
+
+
+def hold_reply(c,i,event):
+    prefix='inbox-reply-' if event=='reply_received' else 'inbox-'+event+'-'
+    c.execute('INSERT INTO events(lead_id,event,amount,external_id,created) VALUES(?,?,0,?,?) ON CONFLICT DO NOTHING',
+              (i,event,prefix+str(i),now()))
+    stages=('new','contacted','mail_hold')
+    c.execute("UPDATE leads SET stage=? WHERE id=? AND stage IN (?,?,?)",
+              ('replied' if event=='reply_received' else 'mail_hold',i,*stages))
+    c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved','queued')",(i,))
+
+
 def sync_inbox():
     user=setting('IMAP_USER'); password=setting('IMAP_PASSWORD')
     if not user or not password: raise ValueError('Configure IMAP_USER and IMAP_PASSWORD for a dedicated outreach mailbox')
@@ -265,21 +301,12 @@ def sync_inbox():
             for offset in range(0,len(uids),50):
                 daily.check_budget()
                 batch=uids[offset:offset+50]
-                status,parts=m.uid('fetch',b','.join(batch),'(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT IN-REPLY-TO REFERENCES)])')
+                status,parts=m.uid('fetch',b','.join(batch),'(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT IN-REPLY-TO REFERENCES AUTO-SUBMITTED)])')
                 messages=[p[1] for p in parts if isinstance(p,tuple)]
                 if status!='OK' or len(messages)!=len(batch) or not all(messages):
                     raise ValueError('Incomplete inbox scan. Retry before sending.')
                 for raw in messages:
-                    msg=email.message_from_bytes(raw)
-                    addr=parseaddr(msg.get('From',''))[1].lower()
-                    if not addr or not c.execute("SELECT 1 FROM leads WHERE email=?",(addr,)).fetchone(): continue
-                    if re.search(r'\b(unsubscribe|remove me|stop emailing)\b',msg.get('Subject',''),re.I): stop_contact(c,addr,'Inbox subject opt-out')
-                    else:
-                        c.execute("INSERT INTO events(lead_id,event,amount,external_id,created) SELECT id,'reply_received',0,'inbox-reply-' || CAST(id AS TEXT),? FROM leads WHERE email=? ON CONFLICT DO NOTHING",(now(),addr))
-                        # Conservative: stop outreach on any incoming message from a known contact.
-                        c.execute("UPDATE leads SET stage='replied' WHERE email=? AND stage NOT IN ('unsubscribed','declined','customer','closed','demo')",(addr,))
-                        c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved','queued')",(addr,))
-                    found+=1
+                    found+=int(handle_header(c,email.message_from_bytes(raw,policy=email.policy.default)))
             c.execute("INSERT INTO meta VALUES('inbox_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(now(),))
     return found
 
@@ -314,7 +341,7 @@ def send(i,automatic=False):
             if automatic:
                 if not campaigns.settings(c)['enabled'] or setting('CRON_PAUSED').lower()=='true':
                     raise ValueError('Automatic delivery paused')
-                if (d['subject'],d['body'])!=campaigns.template(d['purpose'],campaigns.read(c,'segment:'+str(l['id']),None)) or (l['id'],l['kind'],d['purpose']) not in campaigns.audience(sys.modules[__name__],c):
+                if (d['subject'],d['body'])!=campaigns.message(c,l['id'],d['purpose']) or (l['id'],l['kind'],d['purpose']) not in campaigns.audience(sys.modules[__name__],c):
                     raise ValueError('Message or eligibility changed')
             campaigns.check_limit(sys.modules[__name__],c,l['kind'])
             mid=make_msgid(); c.execute("UPDATE drafts SET status='sending',sent_at=?,message_id=? WHERE id=?",(now(),mid,i))
@@ -369,12 +396,14 @@ def _cycle(research=True):
         except TimeoutError: raise
         except Exception as e: errors.append(name+' failed ('+type(e).__name__+')')
     if research:
-        for index in range(4):
+        def remaining():
+            with db() as c:
+                return min(v['limit']-v['used'] for v in pipeline.budget(sys.modules[__name__],c).values())
+        for index in range(min(4,remaining())):
             step('market '+str(index+1),lambda:pipeline.discover(sys.modules[__name__]))
-        step('contacts',lambda:daily.contacts(sys.modules[__name__],limit=2))
-        step('site_checks',lambda:pipeline.inspect_sites(sys.modules[__name__]))
-        step('qualified_existing',lambda:daily.recheck(sys.modules[__name__]))
-        step('intent',lambda:len(find_intent(count=3)))
+        step('contacts',lambda:daily.contacts(sys.modules[__name__],limit=6))
+        if remaining()>=3:
+            step('intent',lambda:len(find_intent(count=3)))
     daily.check_budget()
     if setting('IMAP_USER') and setting('IMAP_PASSWORD'): step('inbox',sync_inbox)
     with db() as c:
@@ -534,7 +563,7 @@ def research(x:SearchIn):
         with db() as c:
             lead=dict(get_lead(c,item['id']))
         if not lead['email'] and lead['stage']=='new':
-            item['qualified']=autonomy.qualify(sys.modules[__name__],lead['id'],lead['source'],lead['source'])
+            item['qualified']=pipeline.examine(sys.modules[__name__],lead) if qualification.source_allowed(lead['source']) else False
     return results
 @app.post('/api/intent',dependencies=[Depends(auth)])
 def intent(x:SearchIn): return attempt(find_intent,x.query,x.count)
@@ -699,6 +728,36 @@ def configure_campaign(x:CampaignSettings):
     with db() as c:
         campaigns.write(c,'campaign',x.model_dump())
     return 'Automatic delivery enabled' if x.enabled else 'Automatic delivery paused'
+
+
+@app.post('/api/enrich',dependencies=[Depends(auth)])
+def enrich():
+    # Dashboard research never calls a paid search, a model or the mail sender.
+    return pipeline.scan(sys.modules[__name__],160,20)
+
+
+@app.get('/api/afternoon')
+def afternoon(authorization:str=Header(default='')):
+    secret=setting('CRON_SECRET')
+    if not secret or secret==setting('DASHBOARD_TOKEN') or not secrets.compare_digest(authorization,'Bearer '+secret):
+        raise HTTPException(401,'Invalid scheduler credentials')
+    if setting('VERCEL_ENV')!='production':
+        raise HTTPException(403,'Production only')
+    if setting('CRON_PAUSED').lower()=='true':
+        return {'status':'paused'}
+    day=datetime.now(IST).date().isoformat()
+    with db() as c:
+        pipeline.lock(c,'afternoon_day')
+        if campaigns.read(c,'afternoon_day',None)==day:
+            return {'status':'already started'}
+        campaigns.write(c,'afternoon_day',day)
+    scan=pipeline.scan(sys.modules[__name__],80)
+    delivery=campaigns.dispatch(sys.modules[__name__],research=False,seconds=140)
+    with db() as c:
+        campaigns.write(c,'afternoon_result',dict(at=now(),scan=scan,delivery=delivery))
+    if delivery['status']=='stopped':
+        raise HTTPException(503,'Delivery stopped. Check dashboard.')
+    return dict(scan=scan,delivery=delivery)
 
 
 @app.post('/api/dispatch')

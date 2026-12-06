@@ -16,7 +16,7 @@ class AutonomyTests(unittest.TestCase):
         url='https://academy.in/partners'
         i=a.add_lead(a.LeadIn(name='Academy',source=url))[0]
         evidence='Trading academy courses\nFor partnership enquiries email partnerships@academy.in'
-        with patch.object(a,'search',return_value=[dict(url=url)]),patch.object(a.autonomy,'page',return_value=evidence):
+        with patch.object(a,'search',return_value=[dict(url=url)]),patch.object(a.autonomy,'document',return_value=(evidence,[])):
             a.daily.contacts(a)
         self.assertEqual(a.state()['campaign']['progress']['b2b']['ready'],1)
         self.assertIn(url,a.state()['leads'][0]['notes'])

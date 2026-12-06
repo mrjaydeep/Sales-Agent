@@ -1,3 +1,13 @@
+## Production campaign workflow
+
+The current Vercel deployment uses two daily jobs in Indian time. Morning research targets 08:00. The 14:00 backup checks existing websites and processes eligible mail even when the GitHub worker is delayed. Actual start times can vary. GitHub also requests batches throughout the day. Production automatic email is limited to 08:00 through 18:59 IST. Existing daily caps, inbox checks, suppression and campaign pause apply across workers.
+
+**Check existing websites** runs research only. It uses no paid searches or model calls. Contact records show the pages checked, audience signals and reasons for holds. Published invitations indicate contact context and do not guarantee mailbox delivery. Recognized automatic responses and delivery notices with matching message references pause outreach. Search Contacts for `mail_hold`. Inbox processing reads headers only, so review actual conversations in Titan.
+
+New audience emails include the public lesson. Confirmed subscriptions are attributed to the audience link used when requesting the code. This is aggregate referral attribution, not a commission ledger. Keep the production lesson URL in campaigns.py current if moving domains. Track demos and purchases through CRM events. Historical contacts retain their original audience labels.
+
+The design draws on [Sellbird](https://github.com/ethanplusai/sellbird) for evidence-based prospect research and funnel reporting. The runtime remains independent of Sellbird. No additional model subscription is required.
+
 # TradeIntel Growth AI — v1
 
 **[Deploy on Vercel, migrate the CRM and enable daily research](VERCEL.md)**

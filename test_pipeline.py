@@ -20,8 +20,8 @@ class PipelineTests(unittest.TestCase):
             def post(**kw):
                 return client.post('/api/signup',json=dict({'email':'reader@fixture.local','consent':True},**kw))
             self.assertEqual(post(consent=False).status_code,400)
-            self.assertEqual(post().status_code,200)
-            post()
+            self.assertEqual(post(via='market-educators').status_code,200)
+            post(via='investment-educators')
             self.smtp.send_message.assert_called_once()
             self.assertEqual(a.state()['leads'],[])
             code=re.search(r'code is ([a-f0-9]{8})',self.smtp.send_message.call_args.args[0].get_content())[1]
@@ -30,6 +30,7 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(post(code=code).json()['confirmed'])
             self.assertEqual(post(code=code).status_code,400)
             self.assertEqual(a.state()['campaign']['progress']['b2c']['ready'],1)
+            self.assertEqual(a.state()['pipeline']['groups']['Market educators']['signups'],1)
 
     def test_shared_budget(self):
         with patch.dict(os.environ,BRAVE_API_KEY='fixture',BRAVE_DAILY_LIMIT='2',BRAVE_MONTHLY_LIMIT='1'),patch.object(a.requests,'get',side_effect=RuntimeError) as get:
@@ -140,3 +141,74 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(a.autonomy.invitation(a,'academy.in',text)[0],'partners@academy.in')
         self.assertIsNone(a.autonomy.invitation(a,'other.in',text))
         self.assertIsNone(a.autonomy.invitation(a,'academy.in',text.replace('Partner with us','Contact us')))
+
+    def test_scan_without_paid_services_and_cross_page_restriction(self):
+        url='https://school.in/classes'
+        i=a.add_lead(a.LeadIn(name='School',source=url))[0]
+        with patch.object(a.autonomy,'document',return_value=('Stock market courses. No unsolicited email',['https://school.in/partners'])),patch.object(a.autonomy,'page',return_value='Partner with us partners@school.in'),patch.object(a,'search') as search,patch.object(a,'ai') as ai:
+            scan=a.pipeline.scan(a)
+            self.assertEqual((scan['checked'],scan['qualified']),(1,0))
+            self.assertEqual(a.pipeline.scan(a)['checked'],0)
+            self.assertEqual(a.state()['pipeline']['fit'][i]['reason'],'Outreach restriction found')
+            search.assert_not_called()
+            ai.assert_not_called()
+            self.smtp.send_message.assert_not_called()
+
+    def test_afternoon_auth_pause_and_once(self):
+        with patch.dict(os.environ,VERCEL_ENV='production',CRON_SECRET='cron',DASHBOARD_TOKEN='dash'),patch.object(a.campaigns,'dispatch',return_value={'status':'finished'}) as send:
+            client=TestClient(a.app)
+            url='/api/afternoon'
+            h={'Authorization':'Bearer cron'}
+            self.assertEqual(client.get(url).status_code,401)
+            with patch.dict(os.environ,CRON_PAUSED='true'):
+                self.assertEqual(client.get(url,headers=h).json()['status'],'paused')
+            self.assertEqual(client.get(url,headers=h).status_code,200)
+            self.assertEqual(client.get(url,headers=h).json()['status'],'already started')
+            send.assert_called_once()
+
+    def test_automatic_reply_does_not_count_as_interest(self):
+        self.lead(1)
+        self.enable()
+        a.campaigns.dispatch(a,research=False)
+        with a.db() as c:
+            a.handle_header(c,{'From':'b2b1@fixture.local','Auto-Submitted':'auto-replied'})
+        self.assertEqual(a.state()['leads'][0]['stage'],'mail_hold')
+        self.assertEqual(a.state()['pipeline']['groups']['Other businesses']['replies'],0)
+        with a.db() as c:
+            a.handle_header(c,{'From':'b2b1@fixture.local','Subject':'Can we meet?'})
+        self.assertEqual(a.state()['pipeline']['groups']['Other businesses']['replies'],1)
+
+    def test_delayed_worker_and_bounce(self):
+        self.enable()
+        self.lead(1)
+        with patch.dict(os.environ,VERCEL_ENV='production'),patch.object(a.campaigns,'office_hours',return_value=False):
+            self.assertEqual(a.campaigns.dispatch(a,research=False)['sent'],0)
+        a.campaigns.dispatch(a,research=False)
+        mid=a.state()['drafts'][0]['message_id']
+        with a.db() as c:
+            a.handle_header(c,{'From':'mailer-daemon@fixture.local','References':mid})
+        self.assertEqual(a.state()['leads'][0]['stage'],'mail_hold')
+
+    def test_evidence_drives_message_and_generic_address_stays_held(self):
+        host='academy.in'
+        text='Stock market workshops\nPartnerships\npartnerships@academy.in'
+        self.assertIsNone(a.autonomy.invitation(a,host,text.replace('partnerships@','info@')))
+        i=a.add_lead(a.LeadIn(name='School',source='https://academy.in/'))[0]
+        with a.db() as c:
+            a.campaigns.write(c,'segment:'+str(i),'Market educators')
+        with patch.object(a.autonomy,'document',return_value=(text,[])):
+            self.assertEqual(a.pipeline.scan(a)['qualified'],1)
+        with a.db() as c:
+            _,body=a.campaigns.message(c,i,'initial')
+        self.assertIn('poll the room',body)
+        self.assertIn('/learn?via=market-educators',body)
+
+    def test_old_queue_does_not_block_next_business(self):
+        self.enable()
+        i=self.lead(1)
+        self.lead(2)
+        with a.db() as c:
+            c.execute("INSERT INTO drafts(lead_id,purpose,subject,body,status,created) VALUES(?,'initial','old','changed','queued',?)",(i,a.now()))
+        result=a.campaigns.dispatch(a,research=False)
+        self.assertEqual((result['held'],result['sent']),(1,1))
+        self.assertEqual(str(self.smtp.send_message.call_args.args[0]['To']),'b2b2@fixture.local')

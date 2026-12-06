@@ -4,12 +4,12 @@
 #health{border-left:3px solid var(--mint);padding:0 14px}#segments table{width:100%;border-collapse:collapse}#segments td,#segments th{padding:10px;text-align:right;border-bottom:1px solid var(--line)}#segments tr>:first-child{text-align:left}#responses{margin-bottom:18px}#automation a{color:var(--mint)}
 </style></head><body><header><h1>TradeIntel Growth AI</h1><a href="/learn" style="color:#76e4bd">Try the free market lesson</a><p>Prospect research · Outreach approval · Customer lifecycle · Revenue intelligence</p><div class="row"><form id="signin" class="row"><input id="token" type="password" aria-label="Dashboard token" autocomplete="current-password" placeholder="Dashboard token"><button id="connect">Sign in</button></form><button id="refresh" hidden>Refresh results</button><button id="logout" hidden>Sign out</button><span id="mode" class="tag">Not connected</span></div></header><main><div id="status" role="status">Enter your dashboard token to start.</div><nav id="tabs" aria-label="Workspace"></nav>
 <section id="automation"><h2 id="runTitle">Daily outreach</h2><p id="next"></p><div id="meters"></div>
-<div class="row"><button class="primary" id="review">View contacts</button><button id="researchNow">Find prospects</button><button id="pause" class="danger" hidden>Pause sending</button></div>
+<div class="row"><button class="primary" id="review">View contacts</button><button id="researchNow">Find prospects</button><button id="enrich">Check existing websites</button><button id="pause" class="danger" hidden>Pause sending</button></div>
 <p id="delivery"></p><div id="health"></div>
 <h3>Bring learners to TradeIntel</h3><p>Share the free market breadth lesson. Visitors can try it, explore the platform and confirm email signup.</p>
 <div class="row"><a href="/learn" target="_blank" rel="noopener">Preview lesson</a><button id="copyLesson">Copy signup link</button></div>
 <h3>Conversations to pick up</h3><div id="responses"></div>
-<details open><summary>Email campaigns by audience</summary><p>Distinct contacts across all time. Verified includes previously eligible contacts. Ready counts messages due before caps and mailbox checks. Reply rate includes any recorded response from emailed contacts. Demos and customers depend on recorded events.</p><div style="overflow-x:auto" id="segments"></div></details><p id="autonomy"></p>
+<details open><summary>Email campaigns by audience</summary><p>Distinct contacts across all time. Verified includes previously eligible contacts. Ready counts messages due before caps and mailbox checks. Reply rate counts recorded replies from emailed contacts. Recognized automated responses and delivery notices pause follow-ups. Search Contacts for mail_hold to see them. Lesson signups count confirmed subscriptions through each audience link. Demos and customers depend on recorded events.</p><div style="overflow-x:auto" id="segments"></div></details><p id="autonomy"></p>
 <details id="settings"><summary>Set daily limits and enable automatic sending</summary>
 <p>Only verified, eligible contacts with evidence qualify. Consumers must have opted in. Each batch checks inbox replies first. Existing manual drafts stay in Messages. Limits include manual sends and uncertain deliveries.</p>
 <div class="row"><label>Businesses per day <input type="number" id="capB" min="0" max="250" value="110"></label><label>Consumers per day <input type="number" id="capC" min="0" max="250" value="110"></label></div>
@@ -59,7 +59,13 @@ let status=document.getElementById('dailyStatus')||el('p');status.id='dailyStatu
 $('stats').before(status);
 status.textContent=(S.schedule?'Daily research at '+S.schedule+' IST':'Daily research off')+' ? Mailbox '+(S.mail_configured?'configured':'setup required')+' ? Last run '+(S.last.status||'none')+' '+(S.last.day||'')+' '+(S.last.errors||[]).join(' / ');
 let stats=$('stats');stats.replaceChildren();for(let [k,v] of [['Prospects',S.leads.length],['Eligible',S.leads.filter(x=>x.eligible&&x.verified).length],['Pending drafts',S.drafts.filter(x=>x.status==='pending').length],['Sent',S.drafts.filter(x=>x.status==='sent').length],['Customers',S.leads.filter(x=>x.stage==='customer').length],['Recorded revenue','₹'+(S.revenue_paise/100).toLocaleString('en-IN')]]){let d=el('div',undefined,'stat');d.append(el('small',k),el('strong',v));stats.append(d)}$('mode').textContent=S.live_send?'LIVE SEND ENABLED':'SAFE MODE · Sending disabled';$('events').textContent=(S.events||[]).map(e=>e.event+': '+e.n).join(' · ');renderLeads();let ds=$('drafts');ds.replaceChildren();if(!S.drafts.length)ds.append(el('p','No messages yet. Review contacts first, then enable automatic delivery or prepare a manual draft.'));for(let d of S.drafts){let box=el('div',undefined,'draft');let subject=field(d.subject,'Subject');subject.className='wide';let body=el('textarea');body.value=d.body;box.append(el('h3',d.name+' · '+d.purpose+' · '+d.status),el('small',d.email),row(subject),body);if(['pending','approved'].includes(d.status)){if(S.campaign.templates[d.purpose])box.append(btn('Use campaign text',()=>{if(confirm('Replace this draft with the campaign text and reset approval?')){let t=S.campaign.templates[d.purpose];action('drafts/'+d.id+'/edit',{subject:t.subject,body:t.body.split('\n\nTradeIntel AI | ')[0]})}}));box.append(row(btn('Save edit (resets approval)',()=>action('drafts/'+d.id+'/edit',{subject:subject.value,body:body.value})),btn('Approve saved draft',()=>{if(subject.value!==d.subject||body.value!==d.body){$('status').textContent='Save changes first.';return}if(confirm('Approve this exact message for '+d.email+'?'))action('drafts/'+d.id+'/approve')})));if(d.status==='approved'&&S.live_send)box.append(btn('Send approved email',()=>{if(confirm('Send one email to '+d.email+'?'))action('drafts/'+d.id+'/send')}))}if(d.error)box.append(el('small',d.error));ds.append(box)}let cs=$('content');cs.replaceChildren();for(let c of S.content){let box=el('details',undefined,'content');box.append(el('summary',c.kind+' · '+c.source),link(c.source),el('pre',c.body),btn('Copy draft',async()=>{try{await navigator.clipboard.writeText(c.body);$('status').textContent='Copied'}catch(e){$('status').textContent='Copy manually from the draft.'}}));cs.append(box)}}
-function renderLeads(){let div=$('leads');div.replaceChildren();let f=$('filter').value.toLowerCase(),kind=$('kindfilter').value;for(let l of S.leads.slice().sort((a,b)=>Number(!!S.suggestions[b.id]&&!b.email)-Number(!!S.suggestions[a.id]&&!a.email)).filter(x=>(!kind||x.kind===kind)&&[x.name,x.email,x.notes].join(' ').toLowerCase().includes(f))){let box=el('details',undefined,'lead');box.append(el('summary',(S.suggestions[l.id]&&!l.email?'Skipped ? ':'')+l.name+' · '+l.kind.toUpperCase()+' · '+l.score+'/100 · '+l.stage));let addr=field(l.email||S.suggestions[l.id]?.address||'','Verified business / opt-in email','email'), notes=field(l.notes,'Evidence and context');notes.className='wide';
+function renderLeads(){let div=$('leads');div.replaceChildren();let f=$('filter').value.toLowerCase(),kind=$('kindfilter').value;for(let l of S.leads.slice().sort((a,b)=>Number(!!S.suggestions[b.id]&&!b.email)-Number(!!S.suggestions[a.id]&&!a.email)).filter(x=>(!kind||x.kind===kind)&&[x.name,x.email,x.notes,S.pipeline.fit[x.id]?.segment,S.pipeline.fit[x.id]?.reason,x.stage].join(' ').toLowerCase().includes(f))){let box=el('details',undefined,'lead');box.append(el('summary',(S.suggestions[l.id]&&!l.email?'Skipped ? ':'')+l.name+' · '+l.kind.toUpperCase()+' · '+l.score+'/100 · '+l.stage));let addr=field(l.email||S.suggestions[l.id]?.address||'','Verified business / opt-in email','email'), notes=field(l.notes,'Evidence and context');notes.className='wide';
+const profile=S.pipeline.fit[l.id];
+if(profile){
+ box.append(el('p',profile.segment+' / '+profile.verdict+' / '+(profile.ready?'Ready':profile.reason||profile.permission)));
+ if(profile.signals?.length)box.append(el('p','Website evidence / '+profile.signals.join(', ')));
+ for(const url of profile.pages||[])box.append(row(link(url)));
+}
 let hint=S.suggestions[l.id];
 if(hint&&!l.email)box.append(row(el('span','Unverified public address ? '+hint.address),link(hint.url),el('small','Check the source and replace the notes with permission evidence before saving.')));
 let [v,vl]=check(l.verified,'Verified'),[e,ee]=check(l.eligible,'Eligible / opt-in reviewed');box.append(row(link(l.source),el('span',l.email||'No verified contact','tag')),row(addr,notes,vl,ee,btn('Save verification',()=>action('leads/'+l.id+'/verify',{email:addr.value,notes:notes.value,verified:v.checked,eligible:e.checked}))));if(S.campaign.config.enabled&&l.verified&&l.eligible)box.append(el('small','Eligible contacts are evaluated each batch. Creating a manual draft holds this contact for review.'));let purpose=select(l.kind==='b2b'?['initial','followup']:['onboarding','checkout','upgrade']);let st=select(['replied','declined','unsubscribed','demo','closed','customer']);box.append(row(purpose,btn('Prepare draft',()=>action('leads/'+l.id+'/draft/'+purpose.value)),st,btn('Update stage',()=>{if(confirm('Change stage and cancel pending outreach?'))action('leads/'+l.id+'/stage',{stage:st.value})})));let event=select(['registered','checkout_abandoned','gold_purchased','gold_expiring','subscription_purchased','demo_booked','partner_closed','refund']);let amount=field('0','Amount (₹)','number');amount.min='0';amount.step='0.01';let ext=field('','Unique event / transaction ID');box.append(row(event,amount,ext,btn('Record event',()=>action('leads/'+l.id+'/event',{event:event.value,amount_paise:Math.round(Number(amount.value)*100),external_id:ext.value}))));div.append(box)}}
@@ -94,6 +100,7 @@ function show(name){
 for(const n of Object.keys(pages))$('tabs').append(btn(n,()=>show(n)));
 $('review').onclick=()=>show('Contacts');
 $('researchNow').onclick=()=>action('cycle');
+$('enrich').onclick=()=>action('enrich');
 $('pause').onclick=()=>action('campaign',{...S.campaign.config,enabled:false});
 $('enable').onclick=()=>{
  const b2b=Number($('capB').value),b2c=Number($('capC').value);
@@ -115,14 +122,33 @@ function renderPipeline(){
  health.append(el('p',heartbeat?'Last delivery worker request '+when(heartbeat):'No delivery worker request recorded yet. Check GitHub Actions if this persists during scheduled hours.'));
  health.append(el('p','Brave searches reserved today '+search.day.used+'/'+search.day.limit+' and this month '+search.month.used+'/'+search.month.limit));
  if(S.campaign.last.search_error||S.campaign.last.site_error)health.append(el('p','Research warning / '+(S.campaign.last.search_error||S.campaign.last.site_error)));
+ const {scan,afternoon,fit}=S.pipeline;
+ if(afternoon.at)health.append(el('p','Afternoon backup / '+when(afternoon.at)+' / '+afternoon.delivery.status+' / '+(afternoon.delivery.sent||0)+' sent'));
+ if(scan.started)health.append(el('p','Website check / '+when(scan.started)+' / '+scan.checked+' checked / '+scan.qualified+' qualified / '+scan.status));
+ const held=new Map();
+ for(const lead of S.leads){
+   const p=fit[lead.id];
+   if(!p||lead.stage!=='new'||p.ready)continue;
+   const reason=lead.eligible?'Already enrolled or held by delivery checks':p.reason||'Awaiting website checks';
+   held.set(reason,(held.get(reason)||0)+1);
+ }
+ if(held.size){
+   health.append(el('h3','Why new businesses are waiting'));
+   for(const [reason,count] of held)health.append(el('p',count+' / '+reason));
+   health.append(el('small','Open Contacts to see the sources and evidence. Search by audience or website finding.'));
+ }
+ if(!groups.Consumers?.leads)health.append(el('p','No consumer subscribers yet. The partner emails include the free lesson. Learners can subscribe there by confirming their email.'));
  const list=$('responses');list.replaceChildren();
  if(!replies.length)list.append(el('p','No contacts currently marked as replied.'));
  for(const name of replies)list.append(btn(name,()=>{$('filter').value=name;$('kindfilter').value='';renderLeads();show('Contacts')}));
  const table=el('table'),head=el('tr');
- for(const title of ['Audience','Leads','Verified','Ready','Emailed','Replied','Reply rate','Demos','Customers'])head.append(el('th',title));
+ for(const title of ['Audience','Leads','Verified','Ready','Emailed','Replied','Reply rate','Lesson signups','Demos','Customers'])head.append(el('th',title));
  table.append(head);
  for(const [name,g] of Object.entries(groups).sort((a,b)=>b[1].customers-a[1].customers||b[1].replies-a[1].replies)){
-   const tr=el('tr');for(const value of [name,g.leads,g.verified,g.ready,g.sent,g.replies,g.sent?(100*g.replies/g.sent).toFixed(1)+'%':'-',g.demos,g.customers])tr.append(el('td',value));table.append(tr);
+   const tr=el('tr'),label=el('td');
+   if(S.campaign.variants?.[name+' / initial'])label.append(btn(name,()=>{$('filter').value=name;$('kindfilter').value='b2b';renderLeads();show('Contacts')}));
+   else label.textContent=name;
+   tr.append(label);for(const value of [g.leads,g.verified,g.ready,g.sent,g.replies,g.sent?(100*g.replies/g.sent).toFixed(1)+'%':'-',g.signups??'-',g.demos,g.customers])tr.append(el('td',value));table.append(tr);
  }
  $('segments').replaceChildren(table);
 }
@@ -145,7 +171,8 @@ function renderCampaign(){
  $('autonomy').textContent='Audience fit and sending eligibility are scored separately. A relevant business can stay in Contacts while the agent looks for a published invitation. Consumer consent API '+(S.consent_configured?'key configured':'not configured')+'. Groq requests reserved today '+g.day.used+'/'+g.day.limit+', this month '+g.month.used+'/'+g.month.limit+'. Background Groq '+(S.background_ai?'on':'off')+'.';
  $('next').textContent=suggestions+' optional contact suggestions / '+S.drafts.filter(d=>d.status==='pending').length+' manual drafts pending'+(S.paused?' / CRON_PAUSED is on':'');
  $('delivery').textContent=last.started?'Last delivery batch '+new Date(last.started).toLocaleString()+' / '+last.status+' / '+last.sent+' sent '+(last.reason||''):'No delivery batch recorded. Check the GitHub Actions schedule after authorization.';
- $('templates').replaceChildren();
+ $('templates').replaceChildren(el('p','The opening example can change when a website mentions one of these activities.'));
+ for(const [signal,line] of Object.entries(S.campaign.angles||{}))$('templates').append(el('p',signal+' / '+line));
  for(const [name,t] of Object.entries({...templates,...S.campaign.variants})){let d=el('details');d.append(el('summary',name+' / '+t.subject),el('pre',t.body));$('templates').append(d)}
 }
 setConnected(false);

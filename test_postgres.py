@@ -37,7 +37,7 @@ class PostgresTests(unittest.TestCase):
                         migrate(source,c.raw)
                     self.assertGreater(a.add_lead(a.LeadIn(name='Other',source='https://other.in'))[0],i)
                     result=[dict(url='https://school.in/contact',title='School',description='Stock market courses, info@school.in')]
-                    with patch.object(a.autonomy,'document',return_value=('',[])),patch.object(a.autonomy,'page',return_value=''),patch.object(a,'search',return_value=result),patch.object(a,'ai',return_value='Example'):
+                    with patch.object(a.autonomy,'document',return_value=('Stock market courses, info@school.in',[])),patch.object(a.autonomy,'page',return_value=''),patch.object(a,'search',return_value=result),patch.object(a,'ai',return_value='Example'):
                         with TestClient(a.app) as client:
                             for _ in range(2):
                                 response=client.get('/api/cron',headers={'Authorization':'Bearer cron'})

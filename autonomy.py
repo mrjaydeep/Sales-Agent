@@ -48,7 +48,7 @@ class Visible(HTMLParser):
                 address=href[7:].split('?')[0]
                 if re.fullmatch(r'[\w.+-]+@[\w.-]+',address):
                     self.parts.append(' '+address+' ')
-            elif re.search('partner|collaborat|contact|work-with|alliances|business-enquir',href,re.I):
+            elif re.search('partner|collaborat|contact|work-with|alliances|business-enquir|sponsor|connect-with|reach-us',href,re.I):
                 self.links.append(href)
         if tag in ('script','style','template','noscript'):
             self.hidden+=1
@@ -106,20 +106,29 @@ def page(url):
     return document(url)[0]
 
 
+BLOCK = re.compile(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|not accepting|not (?:open to|interested in) (?:partnerships|collaborations)',re.I)
+
+
 def invitation(a,host,text,audience_text='',source=None):
     fit=qualification.assess(text+'\n'+audience_text,source or 'https://'+host+'/')
     if fit['verdict']!='Likely fit':
         return None
-    if re.search(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|not accepting',text,re.I):
+    if BLOCK.search(text+'\n'+audience_text):
         return None
     lines=[' '.join(line.split()) for line in text.splitlines() if line.strip()]
     for index,line in enumerate(lines):
         if len(line)>350:
             continue
-        if not re.search(r'\b(?:partner|collaborate) with us\b|\b(?:partnerships?|collaborations?)\s+(?:enquiries|inquiries|proposals|requests|opportunities)\b|'
+        # A labelled partnership mailbox is explicit even without the word enquiries.
+        # Never infer permission from a generic contact heading or a guessed address.
+        if re.fullmatch(r'(?:business |educational |strategic )?(?:partnerships?|collaborations?)[: -]*',line,re.I) and index+1<len(lines):
+            address=lines[index+1].lower()
+            if re.fullmatch(r'(?:partnerships?|collaborations?)@[\w.-]+',address) and address.split('@')[1]==host:
+                return address,line+' '+address
+        if not re.search(r'\b(?:partner|collaborate) with us\b|\b(?:partnerships?|collaborations?)\s+(?:enquiries|inquiries|proposals|requests|opportunities|queries|enquiry|inquiry)\b|'
                          r'\b(?:for|discuss|welcome|explore)\s+(?:business |potential |educational )?(?:partnerships?|collaborations?)\b',line,re.I):
             continue
-        if re.search(r'\b(not|never|no|only|closed|unavailable)\b',line,re.I):
+        if re.search(r'\b(not|never|no|only|closed|unavailable|formerly|except)\b',line,re.I):
             continue
         # Accept a dedicated role mailbox immediately below a heading such as
         # "Partnership enquiries". Generic info addresses still need explicit context.

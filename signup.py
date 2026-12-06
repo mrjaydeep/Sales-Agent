@@ -14,6 +14,7 @@ class Signup(BaseModel):
     email: str=Field(max_length=254)
     consent: StrictBool
     code: str=Field('',max_length=12)
+    via: str=Field('',max_length=80)
     company_url: str=Field('',max_length=200)
 
 
@@ -51,6 +52,10 @@ def process(a,x:Signup,request:Request):
                 c.execute("""INSERT INTO leads(kind,name,email,source,notes,verified,eligible,score,created)
                     VALUES('b2c','TradeIntel subscriber',?,'/learn',?,1,1,85,?)""",
                     (addr,'TradeIntel opt-in /learn v1 market lessons and product offers. Email confirmed '+stamp,stamp))
+                channel=old.get('via','')
+                if channel in campaigns.CHANNELS:
+                    metric='signups:'+channel
+                    campaigns.write(c,metric,campaigns.read(c,metric,0)+1)
                 c.execute('DELETE FROM meta WHERE key=?',(key,))
                 return {'message':'Email confirmed. You are subscribed.','confirmed':True}
             old['tries']+=1
@@ -65,7 +70,7 @@ def process(a,x:Signup,request:Request):
                 raise HTTPException(429,'Please try again tomorrow.')
             campaigns.write(c,counter,used+1)
         code=secrets.token_hex(4)
-        campaigns.write(c,key,dict(proof=proof(code),expires=now+900,tries=0))
+        campaigns.write(c,key,dict(via=x.via if x.via in campaigns.CHANNELS else "",proof=proof(code),expires=now+900,tries=0))
     msg=EmailMessage()
     msg['From']=a.setting('SMTP_USER')
     msg['To']=addr

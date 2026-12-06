@@ -4,5 +4,6 @@
   "functions": {
     "app.py": { "maxDuration": 300, "includeFiles": "*.html" }
   },
-  "crons": [{ "path": "/api/cron", "schedule": "30 2 * * *" }]
+  "crons": [{ "path": "/api/cron", "schedule": "30 2 * * *" },
+            { "path": "/api/afternoon", "schedule": "30 8 * * *" }]
 }

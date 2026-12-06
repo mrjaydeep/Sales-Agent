@@ -80,15 +80,40 @@ PITCH={
 }
 
 
-def template(purpose,segment=None):
+CHANNELS={name.lower().replace(' ','-'):name for name in PITCH}
+LESSON='https://sales-agent-red-seven.vercel.app/learn'
+
+
+ANGLES={
+    'Student club':'For a club meeting, ask teams to predict how many stocks rose before revealing the breakdown.',
+    'Workshop':'For a workshop, poll the room before revealing how many stocks actually advanced.',
+    'Course':'For a class exercise, ask learners to explain why an index can rise while most shares fall.',
+    'Investor education':'For an investor session, compare the headline index move with participation across stocks.'
+}
+
+
+def message(c,i,purpose):
+    return template(purpose,read(c,'segment:'+str(i),None),read(c,'fit:'+str(i),{}).get('signals',[]))
+
+
+def template(purpose,segment=None,signals=()):
     if segment in PITCH and purpose in ('initial','followup'):
         _,subject,example,ask=PITCH[segment]
-        intro="I'm Jaydeep from TradeIntel AI."
+        link=LESSON+'?via='+segment.lower().replace(' ','-')
         if purpose=='followup':
-            subject='Following up on '+subject[0].lower()+subject[1:]
-            intro="One last note from Jaydeep at TradeIntel AI."
-            ask+=" If this is outside your plans, I'll leave it here."
-        return subject,'Hello,\n\n'+intro+' '+example+'\n\n'+PARTNER_OFFER+'\n\n'+ask+SIGNATURE
+            subject='One question about the market breadth lesson'
+            body=("Hello,\n\nWould an interactive market exercise be useful for your audience? "
+                  "I can walk you through it and share our optional student referral commission terms. "
+                  "If this is outside your plans, I will leave it here.")
+        else:
+            angle=next((ANGLES[k] for k in signals if k in ANGLES),example)
+            body=("Hello,\n\nI'm Jaydeep from TradeIntel AI. "+angle+
+                  "\n\nTry the free interactive lesson or share it with learners\n"+link+
+                  "\n\nOur optional partner program pays a commission for each student referral "
+                  "that qualifies under the program terms.\n\n"+
+                  (ask if segment in ('Mutual fund distributors','Fintech and small brokers')
+                   else "Would you like the partner terms and a short walkthrough?"))
+        return subject,body+SIGNATURE
     subject, body = COPY[purpose]
     return subject, body + SIGNATURE
 
@@ -189,9 +214,13 @@ def summary(a,c):
     for _,kind,_ in audience(a,c):
         progress[kind]['ready']+=1
     return dict(config=config,progress=progress,last=read(c,'delivery_last',{}),
-                variants={name+' / '+p:dict(subject=template(p,name)[0],body=template(p,name)[1]+a.FOOTER)
+                angles=ANGLES,variants={name+' / '+p:dict(subject=template(p,name)[0],body=template(p,name)[1]+a.FOOTER)
                           for name in PITCH for p in ('initial','followup')},
                 templates={p:dict(subject=template(p)[0],body=template(p)[1]+a.FOOTER) for p in COPY})
+
+
+def office_hours(t):
+    return 8<=t.hour<19
 
 
 def dispatch(a,research=True,seconds=180):
@@ -210,7 +239,12 @@ def dispatch(a,research=True,seconds=180):
     token=a.daily.deadline.set(time.monotonic()+seconds)
     try:
         if research:
-            report.update(a.pipeline.replenish(a))
+            # Leave time for inbox checks and delivery even on slow websites.
+            window=a.daily.deadline.set(time.monotonic()+min(65,seconds/2))
+            try:
+                report.update(a.pipeline.replenish(a))
+            finally:
+                a.daily.deadline.reset(window)
         with a.db() as c:
             ready=list(audience(a,c))
             last_sync=c.execute("SELECT value FROM meta WHERE key='inbox_sync'").fetchone()
@@ -228,15 +262,22 @@ def dispatch(a,research=True,seconds=180):
                     if index>=len(group):
                         continue
                     a.daily.check_budget()
+                    if a.setting('VERCEL_ENV')=='production' and not office_hours(datetime.now(a.IST)):
+                        report['status']='waiting for 08:00 to 19:00 IST'
+                        return report
                     i,kind,purpose=group[index]
                     with a.db() as c:
-                        subject,body=template(purpose,read(c,'segment:'+str(i),None))
+                        subject,body=message(c,i,purpose)
                         if not settings(c)['enabled']:
                             report['status']='paused'
                             return report
                         c.execute("INSERT INTO drafts(lead_id,purpose,subject,body,status,created) VALUES(?,?,?,?,'queued',?) ON CONFLICT DO NOTHING",
                                   (i,purpose,subject,body,a.now()))
-                        d=c.execute('SELECT id,status FROM drafts WHERE lead_id=? AND purpose=?',(i,purpose)).fetchone()
+                        d=c.execute('SELECT id,status,subject,body FROM drafts WHERE lead_id=? AND purpose=?',(i,purpose)).fetchone()
+                        if d['status']=='queued' and (d['subject'],d['body'])!=(subject,body):
+                            c.execute("UPDATE drafts SET status='pending',error='Template changed. Review before sending.' WHERE id=? AND status='queued'",(d['id'],))
+                            report['held']=report.get('held',0)+1
+                            continue
                     if d['status']=='queued':
                         a.send(d['id'],automatic=True)
                         report['sent']+=1

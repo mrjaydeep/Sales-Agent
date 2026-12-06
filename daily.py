@@ -41,48 +41,7 @@ def candidate(host, results):
 
 
 def contacts(a,limit=12):
-    with a.db() as c:
-        rows = c.execute("""SELECT l.id,l.source FROM leads l LEFT JOIN research r ON l.id=r.lead
-            WHERE l.kind='b2b' AND l.stage='new' AND l.email='' AND
-            (r.lead IS NULL OR (r.address='' AND r.checked<?))
-            ORDER BY r.checked NULLS FIRST,l.id LIMIT ?""",((datetime.now(timezone.utc)-timedelta(days=14)).isoformat(),limit)).fetchall()
-    found = 0
-    for row in rows:
-        lead, source = row['id'], row['source']
-        host = domain(source)
-        if not re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}',host) or host=='example.com' or not qualification.source_allowed(source):
-            continue
-        results=a.search(f'site:{host} partnership collaboration enquiries contact email',5)
-        address,url=candidate(host,results)
-        pages=[x.get('url','') for x in results if domain(x.get('url',''))==host]
-        targets = [u for u in dict.fromkeys([url]+pages+[source]) if u]
-        for target in targets[:2]:
-            check_budget()
-            if target and autonomy.qualify(a,lead,source,target):
-                with a.db() as c:
-                    address=a.get_lead(c,lead)['email']
-                url=target
-                break
-        with a.db() as c:
-            if address and c.execute('SELECT 1 FROM suppress WHERE email=?',(address,)).fetchone():
-                address,url = '', ''
-            c.execute('INSERT INTO research VALUES(?,?,?,?) ON CONFLICT(lead) DO UPDATE SET address=excluded.address,url=excluded.url,checked=excluded.checked',(lead,address,url,a.now()))
-        found += bool(address)
-    return found
-
-
-def recheck(a):
-    with a.db() as c:
-        rows=c.execute("""SELECT l.id,l.source,r.url FROM leads l JOIN research r ON l.id=r.lead
-            WHERE l.kind='b2b' AND l.stage='new' AND l.email='' AND r.address!=''
-            ORDER BY r.checked LIMIT 5""").fetchall()
-    count=0
-    for row in rows:
-        check_budget()
-        count+=autonomy.qualify(a,row['id'],row['source'],row['url'])
-        with a.db() as c:
-            c.execute('UPDATE research SET checked=? WHERE lead=?',(a.now(),row['id']))
-    return count
+    return a.pipeline.inspect_sites(a,limit)
 
 
 def save(a, data):
@@ -112,7 +71,7 @@ def tick(a, scheduled=False, manual=False):
     try:
         report = a.run_cycle(True)
         data.update(status='partial' if report['errors'] else 'finished',
-                    contacts=report.get('contacts',0),errors=report['errors'])
+                    contacts=report.get('contacts',0),discovered=sum(v for k,v in report.items() if k.startswith('market ')),errors=report['errors'])
     except Exception as exc:
         data.update(status='failed',errors=[type(exc).__name__])
     finally:

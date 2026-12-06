@@ -100,55 +100,143 @@ def discover(a,hourly=False):
     return added
 
 
-def inspect_sites(a,limit=4):
-    """Inspect existing sources without buying a search per domain."""
-    cutoff=(datetime.now(timezone.utc)-timedelta(days=21)).isoformat()
-    with a.db() as c:
-        rows=c.execute("""SELECT l.id,l.source FROM leads l LEFT JOIN research r ON l.id=r.lead
-            WHERE l.kind='b2b' AND l.email='' AND l.stage='new' AND (r.checked IS NULL OR r.checked<?)
-            ORDER BY r.checked NULLS FIRST,
-            CASE WHEN lower(l.source) LIKE ? OR lower(l.source) LIKE ? THEN 0 ELSE 1 END,l.score DESC,l.id DESC LIMIT ?""",(cutoff,'%partner%','%collaborat%',limit)).fetchall()
-    qualified=0
-    for row in rows:
+SIGNALS=[
+    ('Student club',r'\b(?:student.run|finance club|investment club)\b'),
+    ('Workshop',r'\b(?:workshops?|webinars?)\b'),
+    ('Course',r'\b(?:curriculum|courses?|classes)\b'),
+    ('Investor education',r'\binvestor (?:awareness|education)\b'),
+]
+
+
+def examine(a,row):
+    """Collect first-party evidence. A public mailbox alone is a suggestion."""
+    from urllib.parse import urlsplit
+    source=row['source']
+    host=a.daily.domain(source)
+    if not qualification.source_allowed(source):
+        return False
+    root='https://'+urlsplit(source).netloc+'/'
+    url=source if source.startswith('https://') else root
+    pages={}
+    links=[]
+    errors=(OSError,ValueError,a.autonomy.urllib3.exceptions.HTTPError)
+    for target in dict.fromkeys([url,root]):
+        if target==root and pages and len(links)>=2:
+            break
         a.daily.check_budget()
-        source=row['source']
-        host=a.daily.domain(source)
-        if not host or not qualification.source_allowed(source):
-            continue
-        url=source if source.startswith('https://') else 'https://'+host+'/'
         try:
-            text,links=a.autonomy.document(url)
-            fit=qualification.assess(text,url)
-            fit.update(source=url,checked_site=bool(text))
-            matched=a.autonomy.qualify(a,row['id'],source,url,text=text)
-            for link in links[:2]:
-                if matched:
-                    break
-                a.daily.check_budget()
-                matched=a.autonomy.qualify(a,row['id'],source,link,
-                                             audience_text=text, audience_url=url)
-        except TimeoutError:
-            raise
-        except (OSError,ValueError,a.autonomy.urllib3.exceptions.HTTPError):
-            matched=False
-            fit=dict(score=0,verdict='Site unavailable',evidence=[],source=url,checked_site=False)
-        if not fit['checked_site'] and fit['verdict']=='Weak fit':
-            fit['verdict']='Site unavailable'
-        with a.db() as c:
-            if not matched and not c.execute('SELECT eligible FROM leads WHERE id=?',(row['id'],)).fetchone()['eligible']:
-                campaigns.write(c,'fit:'+str(row['id']),fit)
-            c.execute("INSERT INTO research VALUES(?,'','',?) ON CONFLICT(lead) DO UPDATE SET checked=excluded.checked",
-                      (row['id'],a.now()))
-        qualified+=int(matched)
-    return qualified
+            text,more=a.autonomy.document(target)
+            if text.strip():
+                pages[target]=text
+            links.extend(more)
+        except errors:
+            continue
+    targets=sorted(dict.fromkeys(links),key=lambda x:0 if re.search('partner|collaborat|alliance',x,re.I) else 1)
+    for target in targets[:3]:
+        if target in pages or a.daily.domain(target)!=host or not qualification.source_allowed(target):
+            continue
+        a.daily.check_budget()
+        try:
+            text=a.autonomy.page(target)
+            if text.strip():
+                pages[target]=text
+        except errors:
+            continue
+    combined='\n'.join(pages.values())
+    fit=qualification.assess(combined,url)
+    signals=[label for label,pattern in SIGNALS if re.search(pattern,combined,re.I)]
+    observation=dict(checked=a.now(),pages=list(pages),signals=signals)
+    address=found=''
+    matched=False
+    blocked=a.autonomy.BLOCK.search(combined)
+    for target,text in pages.items():
+        if blocked:
+            break
+        if not address:
+            address,found=a.daily.candidate(host,[dict(url=target,description=text)])
+        if a.autonomy.invitation(a,host,text,combined,target):
+            evidence=max(pages,key=lambda u:qualification.assess(pages[u],u)['score'])
+            matched=a.autonomy.qualify(a,row['id'],source,target,text=text,
+                                         audience_text=combined,audience_url=evidence)
+            if matched:
+                break
+    if matched: reason='Published partnership invitation'
+    elif blocked: reason='Outreach restriction found'
+    elif not pages: reason='Website unavailable'
+    elif fit['verdict']!='Likely fit': reason='Audience fit unconfirmed'
+    elif address: reason='Public mailbox without verified invitation'
+    else: reason='No eligible partnership mailbox found'
+    observation['reason']=reason
+    with a.db() as c:
+        i=row['id']
+        key='fit:'+str(i)
+        existing=campaigns.read(c,key,{})
+        if matched or a.get_lead(c,i)['eligible']:
+            fit=existing
+        else:
+            fit.update(source=url,checked_site=bool(pages))
+            if not pages:
+                fit['verdict']='Site unavailable'
+        campaigns.write(c,key,dict(fit,**observation))
+        if address and c.execute('SELECT 1 FROM suppress WHERE email=?',(address,)).fetchone():
+            address=found=''
+        c.execute("""INSERT INTO research VALUES(?,?,?,?) ON CONFLICT(lead) DO UPDATE SET
+            address=excluded.address,url=excluded.url,checked=excluded.checked""",
+            (i,address,found,a.now()))
+    return matched
+
+
+def inspect_sites(a,limit=4,progress=None):
+    now=datetime.now(timezone.utc)
+    cutoff=(now-timedelta(days=14)).isoformat()
+    retry=(now-timedelta(days=1)).isoformat()
+    with a.db() as c:
+        rows=c.execute("""SELECT l.id,l.source,r.checked,m.value FROM leads l
+            LEFT JOIN research r ON l.id=r.lead
+            LEFT JOIN meta m ON m.key='fit:' || CAST(l.id AS TEXT)
+            WHERE l.kind='b2b' AND l.email='' AND l.stage='new'
+            ORDER BY l.score DESC,l.id DESC""").fetchall()
+    todo=[]
+    for row in rows:
+        if not qualification.source_allowed(row['source']):
+            continue
+        fit=a.json.loads(row['value'] or '{}')
+        due=retry if fit.get('reason')=='Website unavailable' else cutoff
+        if fit.get('checked','')>=due:
+            continue
+        priority=(fit.get('verdict')=='Likely fit',bool(re.search('partner|collaborat',row['source'],re.I)),not fit.get('checked'))
+        todo.append((priority,row))
+    count=0
+    for _,row in sorted(todo,key=lambda x:x[0],reverse=True)[:limit]:
+        count+=int(examine(a,row))
+        if progress is not None:
+            progress.update(checked=progress['checked']+1,qualified=count)
+    return count
+
+
+def scan(a,seconds=95,limit=12):
+    """Resume across invocations without consuming Brave or Groq requests."""
+    import time
+    token=a.daily.deadline.set(time.monotonic()+seconds)
+    result=dict(started=a.now(),status='finished',qualified=0,checked=0)
+    try:
+        inspect_sites(a,limit,result)
+    except TimeoutError:
+        result.update(status='time limit')
+    finally:
+        a.daily.deadline.reset(token)
+    with a.db() as c:
+        campaigns.write(c,'last_scan',result)
+    return result
 
 
 def replenish(a):
     report={}
-    if not a.setting('BRAVE_API_KEY'):
-        return report
+    with a.db() as c:
+        available=all(v['used']<v['limit'] for v in budget(a,c).values())
     try:
-        report['new_leads']=discover(a,hourly=True)
+        if available and a.setting('BRAVE_API_KEY'):
+            report['new_leads']=discover(a,hourly=True)
     except Exception as e:
         report['search_error']=type(e).__name__
     try:
@@ -172,6 +260,8 @@ def insights(a,c):
         return dict(leads=0,verified=0,ready=0,sent=0,replies=0,demos=0,customers=0)
     for name in CORE+EXPLORE+['Consumers']:
         groups[name]=empty()
+    for channel,name in campaigns.CHANNELS.items():
+        groups[name]['signups']=campaigns.read(c,'signups:'+channel,0)
     fit_by_lead={}
     attention=[]
     for r in c.execute('SELECT id,name,kind,stage,source,notes,eligible,verified FROM leads'):
@@ -188,9 +278,9 @@ def insights(a,c):
         if r['kind']=='b2b':
             profile=profiles.get(i) or qualification.assess(r['name']+' '+r['notes'],r['source'])
             permission='Contact verified' if r['eligible'] and r['verified'] else 'No verified invitation'
-            fit_by_lead[i]=dict(profile,permission=permission)
+            fit_by_lead[i]=dict(profile,permission=permission,segment=name,ready=i in ready)
         if r['stage']=='replied':
             attention.append(r['name'])
     return dict(groups=groups,fit=fit_by_lead,replies=attention,search=budget(a,c),
-                scheduled=campaigns.read(c,'scheduled_result',{}),
+                afternoon=campaigns.read(c,'afternoon_result',{}),scan=campaigns.read(c,'last_scan',{}),scheduled=campaigns.read(c,'scheduled_result',{}),
                 heartbeat=campaigns.read(c,'worker_seen',None))
