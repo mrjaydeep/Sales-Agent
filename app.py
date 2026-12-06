@@ -511,8 +511,12 @@ def check_mail():
     try:
         with smtp_connection(timeout=15) as smtp:
             smtp.login(user,setting('SMTP_PASSWORD'))
-    except Exception:
-        raise HTTPException(502,'SMTP login failed. Check server, encryption, port, third-party access and password.')
+    except smtplib.SMTPAuthenticationError as exc:
+        raise HTTPException(502,f'SMTP authentication rejected ({exc.smtp_code}). Check the mailbox credentials and provider access.')
+    except smtplib.SMTPResponseException as exc:
+        raise HTTPException(502,f'SMTP server returned {exc.smtp_code}. Check provider restrictions or temporary outages.')
+    except Exception as exc:
+        raise HTTPException(502,'SMTP connection failed ('+type(exc).__name__+'). Check host, port and TLS.')
     host=setting('IMAP_HOST','imap.secureserver.net')
     stage='connecting'
     try:
@@ -589,6 +593,17 @@ class CampaignSettings(BaseModel):
     expand: bool=False
     b2b: int=Field(110,ge=0,le=250)
     b2c: int=Field(110,ge=0,le=250)
+
+
+@app.post('/api/research/standard',dependencies=[Depends(auth)])
+def standard_only():
+    # Reducing search usage never needs mailbox access or a delivery state change.
+    with db() as c:
+        c.execute("INSERT INTO meta VALUES('campaign','{}') ON CONFLICT(key) DO UPDATE SET value=meta.value")
+        cfg=campaigns.settings(c) or dict(enabled=False,b2b=110,b2c=110)
+        cfg['expand']=False
+        campaigns.write(c,'campaign',cfg)
+    return 'Standard research only'
 
 
 @app.post('/api/campaign',dependencies=[Depends(auth)])

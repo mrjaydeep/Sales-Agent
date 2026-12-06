@@ -1,6 +1,7 @@
 """Daily research in the single dashboard process."""
 import time
 from contextvars import ContextVar
+import campaigns
 import autonomy
 import html
 import json
@@ -85,7 +86,9 @@ def recheck(a):
 
 def save(a, data):
     with a.db() as c:
-        c.execute("INSERT INTO meta VALUES('daily',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(data),))
+        campaigns.write(c,'daily',data)
+        if data.get('trigger')=='scheduled':
+            campaigns.write(c,'scheduled_result',data)
 
 
 def tick(a, scheduled=False, manual=False):
@@ -93,15 +96,16 @@ def tick(a, scheduled=False, manual=False):
     day = t.date().isoformat()
     if not (scheduled or manual) and t.strftime('%H:%M') < a.setting('RUN_AT','08:00'):
         return {}
-    data = dict(day=day,status='running',started=a.now())
+    data = dict(day=day,status='running',started=a.now(),trigger='manual' if manual else 'scheduled')
     # The insert/update locks this row until commit on both databases.
     with a.db() as c:
         c.execute("INSERT INTO meta VALUES('daily','{}') ON CONFLICT(key) DO UPDATE SET value=meta.value")
         last = json.loads(c.execute("SELECT value FROM meta WHERE key='daily'").fetchone()['value'])
         if last.get('status')=='running' and t-datetime.fromisoformat(last['started']) < timedelta(minutes=10):
             return dict(status='already running')
-        if not manual and last.get('day')==day and last.get('status') in ('finished','partial','failed'):
-            return last
+        previous=campaigns.read(c,'scheduled_result',{})
+        if not manual and previous.get('day')==day:
+            return previous
         c.execute("UPDATE meta SET value=? WHERE key='daily'",(json.dumps(data),))
     limit = deadline.set(time.monotonic()+150 if a.setting('VERCEL') else None)
     try:

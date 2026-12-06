@@ -21,7 +21,9 @@ class DailyTests(unittest.TestCase):
         self.addCleanup(db.stop)
         a.init()
         with patch.dict(a.os.environ,RUN_AT='00:00'), patch.object(a,'run_cycle',return_value={'errors':[]}) as run:
-            daily.tick(a)
-            daily.tick(a)
-            run.assert_called_once_with(True)
+            daily.tick(a,manual=True)
+            daily.tick(a,scheduled=True)
+            daily.tick(a,manual=True)
+            daily.tick(a,scheduled=True)
+            self.assertEqual(run.call_count,3)
             self.assertEqual(a.state()['last']['status'],'finished')
