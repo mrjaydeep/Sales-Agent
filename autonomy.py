@@ -109,6 +109,17 @@ def page(url):
 BLOCK = re.compile(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|not accepting|not (?:open to|interested in) (?:partnerships|collaborations)',re.I)
 
 
+def labelled_address(value,host):
+    # Strip decorative icons and a short email label, never intervening prose.
+    value=re.sub(r'^[^\w@.+-]*(?:email(?: us)?[: ]+)?','',value.lower())
+    parts=set(value.split())
+    if len(parts)==1:
+        address=parts.pop()
+        if re.fullmatch(r'(?:partners?|partnerships?|collaborations?|business|biz)@[\w.-]+',address) and address.split('@')[1]==host:
+            return address
+    return None
+
+
 def invitation(a,host,text,audience_text='',source=None):
     fit=qualification.assess(text+'\n'+audience_text,source or 'https://'+host+'/')
     if fit['verdict']!='Likely fit':
@@ -119,11 +130,13 @@ def invitation(a,host,text,audience_text='',source=None):
     for index,line in enumerate(lines):
         if len(line)>350:
             continue
-        # A labelled partnership mailbox is explicit even without the word enquiries.
-        # Never infer permission from a generic contact heading or a guessed address.
-        if re.fullmatch(r'(?:business |educational |strategic )?(?:partnerships?|collaborations?)[: -]*',line,re.I) and index+1<len(lines):
-            address=lines[index+1].lower()
-            if re.fullmatch(r'(?:partnerships?|collaborations?)@[\w.-]+',address) and address.split('@')[1]==host:
+        # Match a dedicated partnership label, optionally followed by the
+        # address on the next line. Ignore duplicate mailto and visible text.
+        label=re.match(r'^(?:for )?(?:business |educational |strategic )?(?:partnerships?|collaborations?)(?:\s*(?:&|and)\s*(?:partnerships?|collaborations?))?\s*[:\-]?\s*',line,re.I)
+        if label:
+            tail=line[label.end():] or (lines[index+1] if index+1<len(lines) else '')
+            address=labelled_address(tail,host)
+            if address and address.split('@')[0] not in ('business','biz'):
                 return address,line+' '+address
         if not re.search(r'\b(?:partner|collaborate) with us\b|\b(?:partnerships?|collaborations?)\s+(?:enquiries|inquiries|proposals|requests|opportunities|queries|enquiry|inquiry)\b|'
                          r'\b(?:for|discuss|welcome|explore)\s+(?:business |potential |educational )?(?:partnerships?|collaborations?)\b',line,re.I):
@@ -133,8 +146,9 @@ def invitation(a,host,text,audience_text='',source=None):
         # Accept a dedicated role mailbox immediately below a heading such as
         # "Partnership enquiries". Generic info addresses still need explicit context.
         next_line=lines[index+1] if index+1<len(lines) else ''
-        if '@' not in line and re.fullmatch(r'(?:email(?: us)?[: ]+)?(?:partners?|partnerships|collaboration|biz)@[\w.-]+\.[a-z]{2,}',next_line,re.I):
-            line=line+' '+next_line
+        adjacent=labelled_address(next_line,host)
+        if '@' not in line and adjacent:
+            return adjacent,line+' '+adjacent
         addresses=list(dict.fromkeys(re.findall(r'[\w.+-]+@[\w.-]+\.[a-z]{2,}',line.lower())))
         if len(addresses)==1 and (a.daily.ROLE.fullmatch(addresses[0]) or addresses[0].startswith('biz@')) and addresses[0].split('@')[1]==host:
             return addresses[0],line

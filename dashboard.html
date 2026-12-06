@@ -3,7 +3,7 @@
 :root{--ink:#e9f3fa;--mint:#66e0bf;--line:#30465a}body{background:#09131f;color:var(--ink);font:15px/1.55 system-ui}header,main{max-width:1150px;margin:auto;padding:22px 24px}header{background:none}header h1{letter-spacing:-1px;font-size:30px}section,.draft,.lead{background:#101f30;border:1px solid var(--line);border-radius:14px;padding:20px}button{border-radius:8px;padding:10px 15px;background:#204057;color:white;cursor:pointer}button.primary,#connect{background:var(--mint);color:#082921;font-weight:700}button.danger{background:#903a43}button:focus-visible,input:focus-visible{outline:3px solid #76baff}button:disabled{opacity:.55}nav{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0}nav button[aria-current=true]{background:#dcebf6;color:#112333}#meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:18px 0}.meter{background:#162b41;border-radius:12px;padding:18px}.meter strong{display:block;font-size:30px}.meter progress{width:100%;height:12px;accent-color:var(--mint)}#automation h2{margin:0}#automation input[type=number]{width:85px}#status{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}textarea{width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}[hidden]{display:none!important}#dailyStatus{color:#acc6db}input,select,textarea{max-width:100%}#templates details{margin:10px 0}#next{color:var(--mint)}@media(max-width:560px){header,main,section{padding:14px}.row{flex-wrap:wrap}nav button{flex:1}}
 #health{border-left:3px solid var(--mint);padding:0 14px}#segments table{width:100%;border-collapse:collapse}#segments td,#segments th{padding:10px;text-align:right;border-bottom:1px solid var(--line)}#segments tr>:first-child{text-align:left}#responses{margin-bottom:18px}#automation a{color:var(--mint)}
 </style></head><body><header><h1>TradeIntel Growth AI</h1><a href="/learn" style="color:#76e4bd">Try the free market lesson</a><p>Prospect research · Outreach approval · Customer lifecycle · Revenue intelligence</p><div class="row"><form id="signin" class="row"><input id="token" type="password" aria-label="Dashboard token" autocomplete="current-password" placeholder="Dashboard token"><button id="connect">Sign in</button></form><button id="refresh" hidden>Refresh results</button><button id="logout" hidden>Sign out</button><span id="mode" class="tag">Not connected</span></div></header><main><div id="status" role="status">Enter your dashboard token to start.</div><nav id="tabs" aria-label="Workspace"></nav>
-<section id="automation"><h2 id="runTitle">Daily outreach</h2><p id="next"></p><div id="meters"></div>
+<section id="automation"><div id="brief"></div><h2 id="runTitle">Daily outreach</h2><p id="next"></p><div id="meters"></div>
 <div class="row"><button class="primary" id="review">View contacts</button><button id="researchNow">Find prospects</button><button id="enrich">Check existing websites</button><button id="pause" class="danger" hidden>Pause sending</button></div>
 <p id="delivery"></p><div id="health"></div>
 <h3>Bring learners to TradeIntel</h3><p>Share the free market breadth lesson. Visitors can try it, explore the platform and confirm email signup.</p>
@@ -163,13 +163,27 @@ function renderCampaign(){
  for(const k of ['b2b','b2c']){
    const p=progress[k],card=el('div',undefined,'meter'),bar=el('progress');
    bar.max=config[k]||1;bar.value=p.sent;
-   card.append(el('small',k==='b2b'?'BUSINESSES':'OPTED-IN CONSUMERS'),el('strong',p.sent+' / '+config[k]+' sent'),bar,el('p',p.ready+' eligible now / '+Math.max(0,config[k]-p.reserved-p.ready)+' more needed to reach limit'),el('small',(p.reserved-p.sent)+' in progress or uncertain'));
+   card.append(el('small',k==='b2b'?'BUSINESSES':'OPTED-IN CONSUMERS'),el('strong',p.sent+' / '+config[k]+' sent'),bar,el('p',p.ready+' eligible now / '+Math.max(0,config[k]-p.reserved-p.ready)+' unused slots after ready contacts'),el('small',(p.reserved-p.sent)+' in progress or uncertain'));
    $('meters').append(card);
  }
- const suggestions=S.leads.filter(l=>S.suggestions[l.id]&&!l.email).length;
+ const brief=$('brief'),days=S.pipeline.days;
+ brief.replaceChildren(el('h2','Sales activity / India time'));
+ const grid=el('div',undefined,'stats');
+ for(const [index,d] of days.entries()){
+   const card=el('div',undefined,'stat');
+   card.append(el('small',(index?'Yesterday':'Today')+' / '+d.day),
+      el('strong',d.wins+' recorded wins'),
+      el('p','INR '+(d.revenue/100).toLocaleString('en-IN')+' recorded net revenue'),
+      el('p',d.businesses+' new businesses / '+d.consumers+' new consumers'),
+      el('p',d.sent+' emails to '+d.people+' contacts, including '+d.followups+' follow-ups'),
+      el('p',d.replies+' first replies / '+d.demos+' demos booked'));
+   grid.append(card);
+ }
+ brief.append(grid,el('p','Sent means accepted by the mailbox server. Replies count first recorded responses. Wins require recorded subscriptions or partner agreements. Unreported purchases are invisible here.'));
+ const ready=progress.b2b.ready+progress.b2c.ready;
  const g=S.groq;
  $('autonomy').textContent='Audience fit and sending eligibility are scored separately. A relevant business can stay in Contacts while the agent looks for a published invitation. Consumer consent API '+(S.consent_configured?'key configured':'not configured')+'. Groq requests reserved today '+g.day.used+'/'+g.day.limit+', this month '+g.month.used+'/'+g.month.limit+'. Background Groq '+(S.background_ai?'on':'off')+'.';
- $('next').textContent=suggestions+' optional contact suggestions / '+S.drafts.filter(d=>d.status==='pending').length+' manual drafts pending'+(S.paused?' / CRON_PAUSED is on':'');
+ $('next').textContent=!config.enabled||S.paused||!S.live_send?'Automatic delivery is inactive.':ready?ready+' eligible for a scheduled batch. No approval needed. The agent checks inbox replies, sending hours and daily limits first.':'No eligible messages right now. Scheduled research continues. No routine approval needed.';
  $('delivery').textContent=last.started?'Last delivery batch '+new Date(last.started).toLocaleString()+' / '+last.status+' / '+last.sent+' sent '+(last.reason||''):'No delivery batch recorded. Check the GitHub Actions schedule after authorization.';
  $('templates').replaceChildren(el('p','The opening example can change when a website mentions one of these activities.'));
  for(const [signal,line] of Object.entries(S.campaign.angles||{}))$('templates').append(el('p',signal+' / '+line));

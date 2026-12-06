@@ -226,3 +226,34 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(a.pipeline.scan(a)['qualified'],1)
         self.assertEqual(len(a.state()['leads']),1)
         self.assertEqual(a.state()['pipeline']['fit'][i]['invitation'],partner)
+
+    def test_public_invitation_formats(self):
+        for text in ('Partnerships & Collaborations: partners@school.in',
+                     'For Partnerships & Collaborations\npartners@school.in partners@school.in',
+                     'For partnerships, collaborations, or professional inquiries:\n\U0001f4e7 business@school.in'):
+            self.assertIsNotNone(a.autonomy.invitation(a,'school.in',text,'Stock market courses'))
+        for text in ('Contact us\nbusiness@school.in','Partnerships: info@school.in',
+                     'For partnerships\nAdmissions: business@school.in',
+                     'Partnerships: partners@other.in','No partnerships: partners@school.in'):
+            self.assertIsNone(a.autonomy.invitation(a,'school.in',text,'Stock market courses'))
+
+    def test_contact_only_result_needs_first_party_evidence(self):
+        item=dict(url='https://school.in/contact',title='Contact',description='For partnerships')
+        self.assertEqual(a.pipeline.collect(a,'Market educators',[item]),1)
+        self.assertEqual(a.state()['campaign']['progress']['b2b']['ready'],0)
+        def document(url):
+            return ('Partnerships: partners@school.in' if url.endswith('contact') else 'Stock market courses',[])
+        with patch.object(a.autonomy,'document',side_effect=document):
+            self.assertEqual(a.pipeline.scan(a)['qualified'],1)
+        self.assertEqual(a.state()['campaign']['progress']['b2b']['ready'],1)
+
+    def test_daily_report_separates_sales_and_email(self):
+        self.enable()
+        i=self.lead(1)
+        a.campaigns.dispatch(a,research=False)
+        today,yesterday=a.state()['pipeline']['days']
+        self.assertEqual((today['sent'],today['wins'],yesterday['sent']),(1,0,0))
+        a.record_event(i,a.EventIn(event='partner_closed',external_id='deal',amount_paise=50000))
+        a.record_event(i,a.EventIn(event='refund',external_id='refund',amount_paise=10000))
+        today=a.state()['pipeline']['days'][0]
+        self.assertEqual((today['wins'],today['revenue']),(1,40000))

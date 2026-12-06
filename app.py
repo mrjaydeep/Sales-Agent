@@ -399,10 +399,14 @@ def _cycle(research=True):
         def remaining():
             with db() as c:
                 return min(v['limit']-v['used'] for v in pipeline.budget(sys.modules[__name__],c).values())
-        for index in range(min(4,remaining())):
+        with db() as c:
+            automatic=campaigns.settings(c)['enabled']
+        # Reuse the three discussion searches for actionable partner discovery.
+        # Discussion drafts require manual publishing and cannot deliver outreach.
+        for index in range(min(7 if automatic else 4,remaining())):
             step('market '+str(index+1),lambda:pipeline.discover(sys.modules[__name__]))
         step('contacts',lambda:daily.contacts(sys.modules[__name__],limit=6))
-        if remaining()>=3:
+        if not automatic and remaining()>=3:
             step('intent',lambda:len(find_intent(count=3)))
     daily.check_budget()
     if setting('IMAP_USER') and setting('IMAP_PASSWORD'): step('inbox',sync_inbox)
@@ -728,6 +732,19 @@ def configure_campaign(x:CampaignSettings):
     with db() as c:
         campaigns.write(c,'campaign',x.model_dump())
     return 'Automatic delivery enabled' if x.enabled else 'Automatic delivery paused'
+
+
+class PublicSource(BaseModel):
+    audience: str
+    title: str=Field(min_length=1,max_length=180)
+    url: str=Field(min_length=1,max_length=1000)
+    description: str=Field(default='',max_length=1000)
+
+
+@app.post('/api/sources',dependencies=[Depends(auth)])
+def public_source(x:PublicSource):
+    # Search adapters may submit public evidence, never permission or an address.
+    return dict(added=attempt(pipeline.collect,sys.modules[__name__],x.audience,[x.model_dump()]))
 
 
 @app.post('/api/enrich',dependencies=[Depends(auth)])

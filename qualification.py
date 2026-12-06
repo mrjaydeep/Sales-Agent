@@ -8,7 +8,7 @@ BLOCKED = (
     'youtube.com', 'reddit.com', 'x.com', 'justdial.com', 'tradeintelai.in',
 )
 DOCUMENT = re.compile(r'\.(?:pdf|docx?|xlsx?|pptx?|zip|csv)(?:$|/)', re.I)
-MARKET = re.compile(r'\b(?:stock markets?|financial markets?|capital markets?|equity markets?|share markets?|stock trading|proprietary trading|stock brokers?|mutual funds?|stock investing|investing|investment club|investor education|nifty|sensex)\b', re.I)
+MARKET = re.compile(r'\b(?:stock markets?|financial markets?|capital markets?|equity markets?|share markets?|investment banking courses?|equity research|stock trading|proprietary trading|stock brokers?|mutual funds?|stock investing|investing|investment club|investor education|nifty|sensex)\b', re.I)
 AUDIENCE = re.compile(r'\b(?:academ(?:y|ies)|courses?|students?|workshops?|training|investor learning|education|learners?|financial literacy|newsletters?|podcasts?|webinars?|clubs?|communities|community|institute)\b', re.I)
 DIRECT = re.compile(r'\b(?:financial literacy|financial education|investor education|investing courses?|trading courses?|trading academy|market training|investment club)\b', re.I)
 OPERATOR = re.compile(r'\b(?:we teach|our courses|enrol|enroll|our students|our workshops|our curriculum|sign up|learn to|learn about|register for)\b', re.I)

@@ -63,7 +63,7 @@ def next_query(a,hourly=False):
     city=CITIES[(slot+cycle)%len(CITIES)]
     # Search nationally for scarce invitations. Keep a local exploration slot.
     if n%4!=3:
-        invitations=TERMS+['"partner with us" email','"collaborate with us" email','"for partnerships"']
+        invitations=['"partnerships & collaborations"','"for partnerships" contact','"partnership contact"']+TERMS+['"partner with us" email','"collaborate with us" email','"for partnerships"']
         return group,phrase+' '+invitations[(slot+cycle)%len(invitations)]+' India'
     focus='partnership contact email'
     return group,' '.join(dict.fromkeys([phrase,focus,city,'India']))
@@ -74,10 +74,16 @@ def discover(a,hourly=False):
     if not query:
         return 0
     group,q=query
+    return collect(a,group,a.search(q,12))
+
+
+def collect(a,group,items):
+    if group not in campaigns.PITCH:
+        raise ValueError('Unknown audience')
     with a.db() as c:
         known={a.daily.domain(r['source']):r['id'] for r in c.execute("SELECT id,source FROM leads WHERE kind='b2b'")}
     added=0
-    for item in a.search(q,12):
+    for item in items:
         url=item.get('url','')
         if not qualification.source_allowed(url) or len(url)>1000:
             continue
@@ -100,7 +106,11 @@ def discover(a,hourly=False):
         notes=re.sub('<[^>]*>','',item.get('description',''))[:1800]
         fit=qualification.assess(name+' '+notes,url)
         if fit['verdict']!='Likely fit':
-            continue
+            # Contact pages often omit course information. Check the official
+            # homepage before rejecting a page that invites partnerships.
+            if not re.search(r'\b(?:partner with us|partnerships?|collaborations?)\b',name+' '+notes,re.I):
+                continue
+            fit['verdict']='Check official website'
         try:
             i,new=a.add_lead(a.LeadIn(name=name,source=url,notes=notes))
         except (ValueError,a.sqlite3.IntegrityError):
@@ -159,7 +169,7 @@ def examine(a,row):
     combined='\n'.join(pages.values())
     fit=qualification.assess(combined,url)
     signals=[label for label,pattern in SIGNALS if re.search(pattern,combined,re.I)]
-    observation=dict(checked=a.now(),pages=list(pages),signals=signals)
+    observation=dict(parser_version=2,checked=a.now(),pages=list(pages),signals=signals)
     address=found=''
     matched=False
     blocked=a.autonomy.BLOCK.search(combined)
@@ -217,9 +227,10 @@ def inspect_sites(a,limit=4,progress=None):
             continue
         fit=a.json.loads(row['value'] or '{}')
         due=retry if fit.get('reason')=='Website unavailable' else cutoff
-        if not fit.get('revisit') and fit.get('checked','')>=due:
+        retry_label=fit.get('parser_version',1)<2 and fit.get('reason')=='Public mailbox without verified invitation'
+        if not retry_label and not fit.get('revisit') and fit.get('checked','')>=due:
             continue
-        priority=(bool(fit.get('revisit')),fit.get('verdict')=='Likely fit',bool(re.search('partner|collaborat',row['source'],re.I)),not fit.get('checked'))
+        priority=(bool(fit.get('revisit')),fit.get('verdict') in ('Likely fit','Check official website'),bool(re.search('partner|collaborat',row['source'],re.I)),not fit.get('checked'))
         todo.append((priority,row))
     count=0
     for _,row in sorted(todo,key=lambda x:x[0],reverse=True)[:limit]:
@@ -262,6 +273,30 @@ def replenish(a):
     return report
 
 
+def digest(a,c):
+    # All persisted timestamps use UTC. Compare half-open India calendar days.
+    midnight=datetime.fromisoformat(campaigns.midnight(a))
+    days=[]
+    for offset in (0,1):
+        start=midnight-timedelta(days=offset)
+        bounds=(start.isoformat(),(start+timedelta(days=1)).isoformat())
+        counts={r['kind']:r['n'] for r in c.execute(
+            'SELECT kind,count(*) n FROM leads WHERE created>=? AND created<? GROUP BY kind',bounds)}
+        mail=c.execute("""SELECT count(*) n,count(DISTINCT lead_id) people,
+            coalesce(sum(CASE WHEN purpose='followup' THEN 1 ELSE 0 END),0) followups
+            FROM drafts WHERE status='sent' AND sent_at>=? AND sent_at<?""",bounds).fetchone()
+        events={r['event']:dict(r) for r in c.execute("""SELECT event,count(DISTINCT lead_id) n,
+            coalesce(sum(amount),0) amount FROM events WHERE created>=? AND created<? GROUP BY event""",bounds)}
+        revenue=sum(v['amount']*(-1 if k=='refund' else 1) for k,v in events.items())
+        wins=c.execute("""SELECT count(DISTINCT lead_id) n FROM events WHERE created>=? AND created<?
+            AND event IN ('subscription_purchased','partner_closed')""",bounds).fetchone()['n']
+        days.append(dict(day=start.astimezone(a.IST).date().isoformat(),businesses=counts.get('b2b',0),
+                         consumers=counts.get('b2c',0),sent=mail['n'],people=mail['people'],followups=mail['followups'],
+                         replies=events.get('reply_received',{}).get('n',0),demos=events.get('demo_booked',{}).get('n',0),
+                         wins=wins,revenue=revenue))
+    return days
+
+
 def insights(a,c):
     segments={int(r['key'].split(':')[1]):a.json.loads(r['value']) for r in
               c.execute('SELECT * FROM meta WHERE key LIKE ?',('segment:%',))}
@@ -297,6 +332,6 @@ def insights(a,c):
             fit_by_lead[i]=dict(profile,permission=permission,segment=name,ready=i in ready)
         if r['stage']=='replied':
             attention.append(r['name'])
-    return dict(groups=groups,fit=fit_by_lead,replies=attention,search=budget(a,c),
+    return dict(days=digest(a,c),groups=groups,fit=fit_by_lead,replies=attention,search=budget(a,c),
                 afternoon=campaigns.read(c,'afternoon_result',{}),scan=campaigns.read(c,'last_scan',{}),scheduled=campaigns.read(c,'scheduled_result',{}),
                 heartbeat=campaigns.read(c,'worker_seen',None))
