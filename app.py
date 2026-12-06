@@ -314,7 +314,7 @@ def send(i,automatic=False):
             if automatic:
                 if not campaigns.settings(c)['enabled'] or setting('CRON_PAUSED').lower()=='true':
                     raise ValueError('Automatic delivery paused')
-                if (d['subject'],d['body'])!=campaigns.template(d['purpose']) or (l['id'],l['kind'],d['purpose']) not in campaigns.audience(sys.modules[__name__],c):
+                if (d['subject'],d['body'])!=campaigns.template(d['purpose'],campaigns.read(c,'segment:'+str(l['id']),None)) or (l['id'],l['kind'],d['purpose']) not in campaigns.audience(sys.modules[__name__],c):
                     raise ValueError('Message or eligibility changed')
             campaigns.check_limit(sys.modules[__name__],c,l['kind'])
             mid=make_msgid(); c.execute("UPDATE drafts SET status='sending',sent_at=?,message_id=? WHERE id=?",(now(),mid,i))

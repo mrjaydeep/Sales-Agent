@@ -4,19 +4,11 @@ import re
 import campaigns
 import qualification
 
-MARKETS=[
- ('Academies','stock market training academy'),
- ('College clubs','university finance investment club students'),
- ('Educators','financial literacy educator investing workshops'),
- ('Newsletters','investing newsletter financial education'),
- ('Communities','investor community stock market webinars'),
- ('Podcasts','finance podcast investing education'),
- ('Professional courses','CFA financial markets training institute'),
- ('Workplace learning','employee financial wellness workshops'),
- ('Creators','stock market education YouTube creator'),
- ('Events','investor education conference workshops'),
- ('Learning platforms','online investing courses financial education'),
- ('Women investors','women investing education community')]
+# Start with the four audiences that produced leads in the supplied campaign report.
+# Keep exploration slots and let recorded conversions earn additional searches.
+CORE=['Market educators','Investment educators','Financial educators','College finance and investment clubs']
+EXPLORE=['Trading communities','Mutual fund distributors','Prop trading desks','Fintech and small brokers']
+ROTATION=[0,1,2,3,4,0,1,5,2,3,6,0,1,7,None]
 CITIES='Mumbai Delhi Bengaluru Chennai Hyderabad Pune Ahmedabad Kolkata Jaipur Indore Surat Kochi Lucknow Chandigarh India'.split()
 TERMS=['"partnership enquiries"','"for collaborations"','"partnership inquiries"','"partnership proposals"']
 SKIP=('facebook.com','instagram.com','linkedin.com','youtube.com','reddit.com','x.com','justdial.com','tradeintelai.in')
@@ -56,24 +48,21 @@ def next_query(a,hourly=False):
             campaigns.write(c,'research_hour',key)
         n=campaigns.read(c,'market_cursor',0)
         campaigns.write(c,'market_cursor',n+1)
-        # Keep exploring. After each complete rotation give one extra search
-        # to a segment with recorded demos or customers, if there is one.
-        index=n%(len(MARKETS)+1)
-        if index==len(MARKETS):
+        cycle,slot=divmod(n,len(ROTATION))
+        index=ROTATION[slot]
+        names=CORE+EXPLORE
+        if index is None:
             groups=insights(a,c)['groups']
-            scores=[]
-            for name,_ in MARKETS:
-                g=groups.get(name,{})
-                scores.append((3*g.get('customers',0)+g.get('demos',0))/(10+g.get('leads',0)))
-            index=scores.index(max(scores)) if max(scores)>0 else (n//len(MARKETS))%len(MARKETS)
-    group,phrase=MARKETS[index]
-    round_no=n//(len(MARKETS)+1)
-    city=CITIES[(n%len(MARKETS)+round_no)%len(CITIES)]
-    term=TERMS[(n+round_no+round_no//len(CITIES))%len(TERMS)]
-    # Rotate between finding relevant organisations and finding explicit invitations.
-    market='stock market' if group in ('College clubs','Workplace learning') else ''
-    focus=term if round_no%2 else 'courses workshops education'
-    return group,' '.join(x for x in (phrase,market,focus,city,'India') if x)
+            def value(name):
+                g=groups[name]
+                return (5*g['customers']+2*g['demos']+0.1*g['replies'])/(10+g['leads'])
+            winner=max(names,key=value)
+            index=names.index(winner) if value(winner) else cycle%4
+    group=names[index]
+    phrase=campaigns.PITCH[group][0]
+    city=CITIES[(slot+cycle)%len(CITIES)]
+    focus=[TERMS[(slot+cycle//3)%len(TERMS)],'partner with us contact email','collaborations business enquiries'][(cycle+ROTATION[:slot].count(index))%3]
+    return group,' '.join(dict.fromkeys([phrase,focus,city,'India']))
 
 
 def discover(a,hourly=False):
@@ -117,7 +106,8 @@ def inspect_sites(a,limit=4):
     with a.db() as c:
         rows=c.execute("""SELECT l.id,l.source FROM leads l LEFT JOIN research r ON l.id=r.lead
             WHERE l.kind='b2b' AND l.email='' AND l.stage='new' AND (r.checked IS NULL OR r.checked<?)
-            ORDER BY r.checked NULLS FIRST,l.score DESC,l.id DESC LIMIT ?""",(cutoff,limit)).fetchall()
+            ORDER BY r.checked NULLS FIRST,
+            CASE WHEN lower(l.source) LIKE ? OR lower(l.source) LIKE ? THEN 0 ELSE 1 END,l.score DESC,l.id DESC LIMIT ?""",(cutoff,'%partner%','%collaborat%',limit)).fetchall()
     qualified=0
     for row in rows:
         a.daily.check_budget()
@@ -176,16 +166,23 @@ def insights(a,c):
     replies={r['lead_id'] for r in c.execute("SELECT lead_id FROM events WHERE event='reply_received'")}
     profiles={int(r['key'].split(':')[1]):a.json.loads(r['value']) for r in
               c.execute('SELECT * FROM meta WHERE key LIKE ?',('fit:%',))}
+    ready={i for i,_,_ in campaigns.audience(a,c)}
     groups={}
+    def empty():
+        return dict(leads=0,verified=0,ready=0,sent=0,replies=0,demos=0,customers=0)
+    for name in CORE+EXPLORE+['Consumers']:
+        groups[name]=empty()
     fit_by_lead={}
     attention=[]
     for r in c.execute('SELECT id,name,kind,stage,source,notes,eligible,verified FROM leads'):
         i=r['id']
         name=segments.get(i,'Consumers' if r['kind']=='b2c' else 'Other businesses')
-        g=groups.setdefault(name,dict(leads=0,sent=0,replies=0,demos=0,customers=0))
+        g=groups.setdefault(name,empty())
+        g['verified']+=int(bool(r['verified'] and r['eligible']))
+        g['ready']+=int(i in ready)
         g['leads']+=1
         g['sent']+=int(i in sent)
-        g['replies']+=int(i in replies or r['stage']=='replied')
+        g['replies']+=int(i in sent and (i in replies or r['stage']=='replied'))
         g['demos']+=int(i in demos)
         g['customers']+=int(r['stage']=='customer')
         if r['kind']=='b2b':

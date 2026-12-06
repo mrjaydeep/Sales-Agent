@@ -44,7 +44,11 @@ class Visible(HTMLParser):
     def handle_starttag(self,tag,attrs):
         if not self.hidden and tag=='a':
             href=dict(attrs).get('href') or ''
-            if re.search('partner|collaborat|contact|work-with',href,re.I):
+            if href.lower().startswith('mailto:'):
+                address=href[7:].split('?')[0]
+                if re.fullmatch(r'[\w.+-]+@[\w.-]+',address):
+                    self.parts.append(' '+address+' ')
+            elif re.search('partner|collaborat|contact|work-with|alliances|business-enquir',href,re.I):
                 self.links.append(href)
         if tag in ('script','style','template','noscript'):
             self.hidden+=1
@@ -110,9 +114,9 @@ def invitation(a,host,text,audience_text='',source=None):
         return None
     lines=[' '.join(line.split()) for line in text.splitlines() if line.strip()]
     for index,line in enumerate(lines):
-        if len(line)>350 or not re.search(r'\b(partnerships?|collaborations?)\b',line,re.I):
+        if len(line)>350:
             continue
-        if not re.search(r'\b(?:partnerships?|collaborations?)\s+(?:enquiries|inquiries|proposals|requests|opportunities)\b|'
+        if not re.search(r'\b(?:partner|collaborate) with us\b|\b(?:partnerships?|collaborations?)\s+(?:enquiries|inquiries|proposals|requests|opportunities)\b|'
                          r'\b(?:for|discuss|welcome|explore)\s+(?:business |potential |educational )?(?:partnerships?|collaborations?)\b',line,re.I):
             continue
         if re.search(r'\b(not|never|no|only|closed|unavailable)\b',line,re.I):
@@ -122,7 +126,7 @@ def invitation(a,host,text,audience_text='',source=None):
         next_line=lines[index+1] if index+1<len(lines) else ''
         if '@' not in line and re.fullmatch(r'(?:email(?: us)?[: ]+)?(?:partners?|partnerships|collaboration|biz)@[\w.-]+\.[a-z]{2,}',next_line,re.I):
             line=line+' '+next_line
-        addresses=re.findall(r'[\w.+-]+@[\w.-]+\.[a-z]{2,}',line.lower())
+        addresses=list(dict.fromkeys(re.findall(r'[\w.+-]+@[\w.-]+\.[a-z]{2,}',line.lower())))
         if len(addresses)==1 and (a.daily.ROLE.fullmatch(addresses[0]) or addresses[0].startswith('biz@')) and addresses[0].split('@')[1]==host:
             return addresses[0],line
     return None

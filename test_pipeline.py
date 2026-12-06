@@ -43,7 +43,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(a.pipeline.discover(a),1)
             self.assertEqual(a.pipeline.discover(a),0)
             self.assertNotEqual(search.call_args_list[0],search.call_args_list[1])
-        self.assertEqual(a.state()['pipeline']['groups']['Academies']['leads'],1)
+        self.assertEqual(a.state()['pipeline']['groups']['Market educators']['leads'],1)
 
     def test_research_before_delivery(self):
         self.enable()
@@ -116,3 +116,27 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(fit['invitation'],partner)
         self.assertEqual(fit['source'],source)
         self.assertEqual(fit['permission'],'Contact verified')
+
+    def test_campaign_rotation_and_delivery(self):
+        groups=[a.pipeline.next_query(a)[0] for _ in range(15)]
+        self.assertEqual(set(groups),set(a.campaigns.PITCH))
+        self.assertGreater(groups.count('Market educators'),groups.count('Trading communities'))
+        self.enable()
+        i=self.lead(1)
+        group='College finance and investment clubs'
+        with a.db() as c:
+            a.campaigns.write(c,'segment:'+str(i),group)
+        self.assertEqual(a.state()['pipeline']['groups'][group]['ready'],1)
+        self.assertEqual(a.campaigns.dispatch(a,research=False)['sent'],1)
+        msg=self.smtp.send_message.call_args.args[0]
+        self.assertIn('club meeting',str(msg['Subject']))
+        self.assertIn('commission',msg.get_content())
+        self.assertEqual(a.state()['pipeline']['groups'][group]['ready'],0)
+
+    def test_linked_partnership_mailbox(self):
+        parser=a.autonomy.Visible()
+        parser.feed('<p>Investing courses</p><p>Partner with us <a href="mailto:partners@academy.in?subject=Hello">partners@academy.in</a></p>')
+        text=''.join(parser.parts)
+        self.assertEqual(a.autonomy.invitation(a,'academy.in',text)[0],'partners@academy.in')
+        self.assertIsNone(a.autonomy.invitation(a,'other.in',text))
+        self.assertIsNone(a.autonomy.invitation(a,'academy.in',text.replace('Partner with us','Contact us')))

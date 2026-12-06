@@ -67,7 +67,28 @@ COPY = {
 SIGNATURE = '\n\nJaydeep Vaishya\nTradeIntel AI\nsupport@tradeintelai.in'
 
 
-def template(purpose):
+# Search phrase, subject, concrete use case, next step.
+PITCH={
+ 'Market educators':('stock market training academy','A market breadth exercise for your next class','Students can compare the Nifty move with advancing and declining stocks, then ask our AI tutor why they diverged.','May I send the classroom exercise?'),
+ 'Investment educators':('investing courses investor education','A practical investing lesson','Learners can compare an index with the wider market and ask our AI tutor what a single index leaves out.','Would a sample lesson fit your course?'),
+ 'Financial educators':('financial literacy investing workshops','A beginner exercise for your next workshop','Start with a headline about a rising market. Learners can use our dashboard and AI tutor to check how many stocks actually rose.','Can I send a beginner walkthrough?'),
+ 'College finance and investment clubs':('college finance investment club students','A market challenge for your next club meeting','Ask members whether a rising Nifty means most shares gained. Teams can test their answers on our dashboard and explain the difference.','Would you like a sample club activity?'),
+ 'Trading communities':('stock trading community webinars','A discussion prompt for your trading group','Members can compare index moves with market breadth and discuss what the data can and cannot tell them.','May I send an example for your group?'),
+ 'Mutual fund distributors':('mutual fund distributor investor education','An investor education demo','Our dashboard can help explain why a broad portfolio and a headline index may move differently.','Who handles investor education partnerships?'),
+ 'Prop trading desks':('proprietary trading firm trader training','Market context for desk training','Trainees can compare index direction with participation across stocks and discuss the limits of each signal.','Would a short desk training demo be useful?'),
+ 'Fintech and small brokers':('stock broker fintech investor learning','An education partnership for new investors','Our dashboard and AI tutor help new investors interpret Indian market data. We could explore a guided lesson for your users.','Who looks after investor learning partnerships?')
+}
+
+
+def template(purpose,segment=None):
+    if segment in PITCH and purpose in ('initial','followup'):
+        _,subject,example,ask=PITCH[segment]
+        intro="I'm Jaydeep from TradeIntel AI."
+        if purpose=='followup':
+            subject='Following up on '+subject[0].lower()+subject[1:]
+            intro="One last note from Jaydeep at TradeIntel AI."
+            ask+=" If this is outside your plans, I'll leave it here."
+        return subject,'Hello,\n\n'+intro+' '+example+'\n\n'+PARTNER_OFFER+'\n\n'+ask+SIGNATURE
     subject, body = COPY[purpose]
     return subject, body + SIGNATURE
 
@@ -168,6 +189,8 @@ def summary(a,c):
     for _,kind,_ in audience(a,c):
         progress[kind]['ready']+=1
     return dict(config=config,progress=progress,last=read(c,'delivery_last',{}),
+                variants={name+' / '+p:dict(subject=template(p,name)[0],body=template(p,name)[1]+a.FOOTER)
+                          for name in PITCH for p in ('initial','followup')},
                 templates={p:dict(subject=template(p)[0],body=template(p)[1]+a.FOOTER) for p in COPY})
 
 
@@ -206,8 +229,8 @@ def dispatch(a,research=True,seconds=180):
                         continue
                     a.daily.check_budget()
                     i,kind,purpose=group[index]
-                    subject,body=template(purpose)
                     with a.db() as c:
+                        subject,body=template(purpose,read(c,'segment:'+str(i),None))
                         if not settings(c)['enabled']:
                             report['status']='paused'
                             return report
