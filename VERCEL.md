@@ -1,6 +1,6 @@
 ## Deploy on Vercel
 
-For the optional scheduled delivery workflow, see [Automatic outreach](DELIVERY.md). The daily research endpoint itself never sends mail.
+For the optional scheduled delivery workflow, see [Automatic outreach](DELIVERY.md). An authorized campaign can send a bounded batch after scheduled research.
 
 Use a Vercel plan that permits commercial use. The Hobby plan is personal and non-commercial. Database hosting, search and model usage can have separate charges.
 
@@ -42,7 +42,7 @@ Set CRON_PAUSED=false and redeploy Production. Open the production URL, enter DA
 
 Use the Vercel cron Run action and inspect function logs and the dashboard after refreshing. A direct browser visit without the secret should return 401. A completed day copied from SQLite is skipped. The authenticated dashboard cycle button can explicitly run another cycle, including while cron is paused, and can incur API charges.
 
-Each invocation has a 300-second limit. The agent stops starting slow operations after 150 seconds to leave time for in-flight work. Review failed or partial runs and retry manually. An interrupted run can be reclaimed after ten minutes. A manual retry can repeat content generation. Daily research prepares drafts and never sends automatically. Before enabling delivery, configure the dedicated SMTP and IMAP mailbox in Production and verify connectivity with a consenting test address. Keep the dashboard token private and use deployment access controls where available.
+Each invocation has a 300-second limit. The agent stops starting slow operations after 150 seconds to leave time for in-flight work. Review failed or partial runs and retry manually. An interrupted run can be reclaimed after ten minutes. A manual retry can repeat content generation. Manual research does not deliver. Scheduled research can run one authorized batch. Before enabling delivery, configure the dedicated SMTP and IMAP mailbox in Production and verify connectivity with a consenting test address. Keep the dashboard token private and use deployment access controls where available.
 
 ### GoDaddy Professional Email powered by Titan
 

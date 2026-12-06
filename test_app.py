@@ -77,7 +77,7 @@ class GrowthTests(unittest.TestCase):
             self.assertEqual(client.get('/api/cron').status_code,401)
             self.assertEqual(client.get('/api/cron',headers={'Authorization':'Bearer dash'}).status_code,401)
             headers={'Authorization':'Bearer cron'}
-            with patch.dict(os.environ,DATABASE_URL='fixture'), patch.object(app.daily,'tick',return_value={'status':'finished'}) as tick:
+            with patch.dict(os.environ,DATABASE_URL='fixture'), patch.object(app.daily,'tick',return_value={'status':'already running'}) as tick:
                 self.assertEqual(client.get('/api/cron',headers=headers).status_code,200)
                 with patch.dict(os.environ,CRON_PAUSED='true'):
                     self.assertEqual(client.get('/api/cron',headers=headers).json()['status'],'paused')

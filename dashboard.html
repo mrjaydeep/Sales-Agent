@@ -1,14 +1,19 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TradeIntel Growth AI</title><style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0b1220;color:#e6edf7}*{box-sizing:border-box}body{margin:0}header{padding:24px max(20px,5vw);border-bottom:1px solid #27354a;background:#101a2a}h1{font-size:26px;margin:0;color:#f0f6ff}h2{font-size:19px}p,small{color:#aab9cb}main{max-width:1400px;margin:auto;padding:24px}section{background:#111c2d;border:1px solid #27354a;border-radius:12px;padding:18px;margin:18px 0}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.stat{padding:16px;background:#14243a;border-radius:10px}.stat strong{display:block;font-size:26px;margin-top:6px;color:#7ce0c0}button,input,select,textarea{font:inherit;border:1px solid #3b5068;border-radius:7px;background:#15263b;color:#e6edf7;padding:9px}button{cursor:pointer;background:#194b56;border-color:#2a6d70}button:hover{background:#236573}button:disabled{opacity:.5;cursor:default}input,textarea{min-width:0}textarea{width:100%;min-height:150px}input[type=checkbox]{width:auto}label{font-size:13px;color:#b7c8db}a{color:#82d6ff}#status{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;border-radius:8px;background:#1b2a40}.lead,.draft,.content{border-top:1px solid #2a3a4f;padding:15px 0;overflow-wrap:anywhere}.lead h3,.draft h3{margin:0 0 6px;font-size:16px}.tag{font-size:12px;background:#273b52;padding:4px 7px;border-radius:6px}.danger{background:#663d43;border-color:#8a4b54}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#d2deed}.hidden{display:none}summary{cursor:pointer}form .row{margin:8px 0}.muted{color:#aab9cb}.wide{flex:1;min-width:200px}.notice{border-left:3px solid #7ce0c0;padding-left:10px}
 :root{--ink:#e9f3fa;--mint:#66e0bf;--line:#30465a}body{background:#09131f;color:var(--ink);font:15px/1.55 system-ui}header,main{max-width:1150px;margin:auto;padding:22px 24px}header{background:none}header h1{letter-spacing:-1px;font-size:30px}section,.draft,.lead{background:#101f30;border:1px solid var(--line);border-radius:14px;padding:20px}button{border-radius:8px;padding:10px 15px;background:#204057;color:white;cursor:pointer}button.primary,#connect{background:var(--mint);color:#082921;font-weight:700}button.danger{background:#903a43}button:focus-visible,input:focus-visible{outline:3px solid #76baff}button:disabled{opacity:.55}nav{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0}nav button[aria-current=true]{background:#dcebf6;color:#112333}#meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:18px 0}.meter{background:#162b41;border-radius:12px;padding:18px}.meter strong{display:block;font-size:30px}.meter progress{width:100%;height:12px;accent-color:var(--mint)}#automation h2{margin:0}#automation input[type=number]{width:85px}#status{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}textarea{width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}[hidden]{display:none!important}#dailyStatus{color:#acc6db}input,select,textarea{max-width:100%}#templates details{margin:10px 0}#next{color:var(--mint)}@media(max-width:560px){header,main,section{padding:14px}.row{flex-wrap:wrap}nav button{flex:1}}
-</style></head><body><header><h1>TradeIntel Growth AI</h1><p>Prospect research · Outreach approval · Customer lifecycle · Revenue intelligence</p><div class="row"><input id="token" type="password" placeholder="Dashboard token"><button id="connect">Connect / refresh</button><span id="mode" class="tag">Not connected</span></div></header><main><div id="status" role="status">Enter your dashboard token to start.</div><nav id="tabs" aria-label="Workspace"></nav>
+#health{border-left:3px solid var(--mint);padding:0 14px}#segments table{width:100%;border-collapse:collapse}#segments td,#segments th{padding:10px;text-align:right;border-bottom:1px solid var(--line)}#segments tr>:first-child{text-align:left}#responses{margin-bottom:18px}#automation a{color:var(--mint)}
+</style></head><body><header><h1>TradeIntel Growth AI</h1><a href="/learn" style="color:#76e4bd">Try the free market lesson</a><p>Prospect research · Outreach approval · Customer lifecycle · Revenue intelligence</p><div class="row"><input id="token" type="password" placeholder="Dashboard token"><button id="connect">Connect / refresh</button><span id="mode" class="tag">Not connected</span></div></header><main><div id="status" role="status">Enter your dashboard token to start.</div><nav id="tabs" aria-label="Workspace"></nav>
 <section id="automation"><h2 id="runTitle">Daily outreach</h2><p id="next"></p><div id="meters"></div>
 <div class="row"><button class="primary" id="review">View contacts</button><button id="researchNow">Find prospects</button><button id="pause" class="danger" hidden>Pause sending</button></div>
-<p id="delivery"></p><p id="autonomy"></p>
+<p id="delivery"></p><div id="health"></div>
+<h3>Bring learners to TradeIntel</h3><p>Share the free market breadth lesson. Visitors can try it, explore the platform and confirm email signup.</p>
+<div class="row"><a href="/learn" target="_blank" rel="noopener">Preview lesson</a><button id="copyLesson">Copy signup link</button></div>
+<h3>Conversations to pick up</h3><div id="responses"></div>
+<details open><summary>Results by audience</summary><p>Distinct contacts across all time. Replies include any inbox response. Demos and customers depend on recorded events.</p><div style="overflow-x:auto" id="segments"></div></details><p id="autonomy"></p>
 <details id="settings"><summary>Set daily limits and enable automatic sending</summary>
 <p>Only verified, eligible contacts with evidence qualify. Consumers must have opted in. Each batch checks inbox replies first. Existing manual drafts stay in Messages. Limits include manual sends and uncertain deliveries.</p>
 <div class="row"><label>Businesses per day <input type="number" id="capB" min="0" max="250" value="110"></label><label>Consumers per day <input type="number" id="capC" min="0" max="250" value="110"></label></div>
-<p><label><input type="checkbox" id="expand"> Find more businesses during batches (up to 198 additional Brave requests per day, which may cost money)</label></p><button type="button" onclick="action('research/standard')">Switch to standard research only</button><h3>Review the emails sent automatically</h3><div id="templates"></div>
+<h3>Review the emails sent automatically</h3><div id="templates"></div>
 <p>Enable the GitHub delivery schedule first. This authorizes future batches without individual approvals. Use only a mailbox that permits this outreach.</p>
 <button id="enable" class="primary">Authorize automatic sending</button></details></section>
 <section><h2>Revenue workspace</h2><div class="stats" id="stats"></div><p id="events"></p></section><section><h2>Agent controls</h2><p>Research finds prospects and prepares content. Scheduled delivery runs separately.</p><div class="row"><button id="cycle">Run full research cycle</button><button id="sync">Sync reply headers</button></div><div class="row" style="margin-top:12px"><input id="query" class="wide" placeholder="Optional B2B search query"><button id="discover">Discover business prospects</button></div><div class="row" style="margin-top:12px"><input id="intentquery" class="wide" placeholder="Optional B2C public discussion query"><button id="intent">Find public demand</button></div><div class="row" style="margin-top:12px"><input id="topic" class="wide" value="How to understand FII and DII activity"><button id="createcontent">Prepare campaign</button></div></section><section><h2>Add prospect or opted-in customer</h2><form id="addform"><div class="row"><select id="kind"><option value="b2b">B2B prospect</option><option value="b2c">B2C customer</option></select><input id="name" required placeholder="Business / customer name"><input id="email" type="email" placeholder="Email (optional for research)"><input id="source" class="wide" required placeholder="Public URL / consent record reference"></div><div class="row"><input id="notes" class="wide" placeholder="Relevant public context + evidence of eligibility"><label><input type="checkbox" id="verified"> Verified contact</label><label><input type="checkbox" id="eligible"> Permission / lawful contact reviewed</label><button type="submit">Add</button></div></form><p class="notice">B2C marketing requires documented opt-in. Business prospects require manual verification and a legitimate, compliant outreach basis. No scraped personal contacts.</p></section><section id="bulk"><details><summary>Import verified contacts in bulk</summary>
@@ -44,7 +49,7 @@ $('researchNow').onclick=()=>action('cycle');
 $('pause').onclick=()=>action('campaign',{...S.campaign.config,enabled:false});
 $('enable').onclick=()=>{
  const b2b=Number($('capB').value),b2c=Number($('capC').value);
- if(confirm('Authorize automatic emails to eligible contacts, up to '+b2b+' businesses and '+b2c+' consumers per India calendar day?'))action('campaign',{enabled:true,b2b,b2c,expand:$('expand').checked});
+ if(confirm('Authorize automatic emails to eligible contacts, up to '+b2b+' businesses and '+b2c+' consumers per India calendar day?'))action('campaign',{enabled:true,b2b,b2c,expand:false});
 };
 $('importRows').onclick=()=>{
  if(!$('attest').checked)return alert('Confirm verification and permission first.');
@@ -52,11 +57,33 @@ $('importRows').onclick=()=>{
  if(rows.some(r=>r.length!==5||r.some(v=>!v)||!['b2b','b2c'].includes(r[0].toLowerCase())))return alert('Each row needs five tab-separated fields starting with b2b or b2c.');
  action('import',rows.map(([kind,name,email,source,notes])=>({kind:kind.toLowerCase(),name,email,source,notes,verified:true,eligible:true})));
 };
+$('copyLesson').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/learn');$('copyLesson').textContent='Copied'}catch{$('copyLesson').textContent=location.origin+'/learn'}};
+function renderPipeline(){
+ const {groups,replies,search,scheduled,heartbeat}=S.pipeline;
+ const health=$('health');health.replaceChildren();
+ const when=t=>new Date(t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
+ health.append(el('p','Morning research '+(scheduled.started?scheduled.status+' / '+when(scheduled.started):'has no recorded run')));
+ if(!heartbeat||Date.now()-Date.parse(heartbeat)>86400000)health.append(el('strong','Delivery worker needs checking. No request recorded in the past 24 hours.'));
+ health.append(el('p',heartbeat?'Last delivery worker request '+when(heartbeat):'No delivery worker request recorded yet. Check GitHub Actions if this persists during scheduled hours.'));
+ health.append(el('p','Brave searches reserved today '+search.day.used+'/'+search.day.limit+' and this month '+search.month.used+'/'+search.month.limit));
+ if(S.campaign.last.search_error||S.campaign.last.site_error)health.append(el('p','Research warning / '+(S.campaign.last.search_error||S.campaign.last.site_error)));
+ const list=$('responses');list.replaceChildren();
+ if(!replies.length)list.append(el('p','No contacts currently marked as replied.'));
+ for(const name of replies)list.append(btn(name,()=>{$('filter').value=name;$('kindfilter').value='';renderLeads();show('Contacts')}));
+ const table=el('table'),head=el('tr');
+ for(const title of ['Audience','Leads','Emailed','Replied','Demos','Customers'])head.append(el('th',title));
+ table.append(head);
+ for(const [name,g] of Object.entries(groups).sort((a,b)=>b[1].customers-a[1].customers||b[1].replies-a[1].replies)){
+   const tr=el('tr');for(const value of [name,g.leads,g.sent,g.replies,g.demos,g.customers])tr.append(el('td',value));table.append(tr);
+ }
+ $('segments').replaceChildren(table);
+}
 function renderCampaign(){
+ renderPipeline();
  const {config,progress,last,templates}=S.campaign;
  $('runTitle').textContent=!config.enabled?'Automatic sending is off':S.paused||!S.live_send?'Automatic sending is paused':'Automatic sending authorized';
  $('pause').hidden=!config.enabled;
- $('expand').checked=!!config.expand;$('capB').value=config.b2b;$('capC').value=config.b2c;
+ $('capB').value=config.b2b;$('capC').value=config.b2c;
  $('enable').textContent=config.enabled?'Update daily limits':'Authorize automatic sending';
  $('meters').replaceChildren();
  for(const k of ['b2b','b2c']){

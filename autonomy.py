@@ -5,7 +5,7 @@ import socket
 from contextvars import ContextVar
 from datetime import datetime
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin, urldefrag
 import urllib3
 import campaigns
 
@@ -38,8 +38,13 @@ class Visible(HTMLParser):
         super().__init__()
         self.hidden=0
         self.parts=[]
+        self.links=[]
 
     def handle_starttag(self,tag,attrs):
+        if not self.hidden and tag=='a':
+            href=dict(attrs).get('href') or ''
+            if re.search('partner|collaborat|contact|work-with',href,re.I):
+                self.links.append(href)
         if tag in ('script','style','template','noscript'):
             self.hidden+=1
         if tag in ('p','li','br','div','section','footer','tr','h1','h2','h3'):
@@ -56,33 +61,50 @@ class Visible(HTMLParser):
             self.parts.append(data)
 
 
-def page(url):
+def document(url,hops=0):
     # Pin the validated public address while authenticating TLS against the hostname.
     p=urlsplit(url)
     if p.scheme!='https' or p.username is not None or p.port not in (None,443) or not p.hostname:
-        return ''
+        return '',[]
     ips=[ipaddress.ip_address(x[4][0]) for x in socket.getaddrinfo(p.hostname,443,type=socket.SOCK_STREAM)]
     if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
-        return ''
+        return '',[]
     with urllib3.HTTPSConnectionPool(str(ips[0]),443,server_hostname=p.hostname,
             assert_hostname=p.hostname,cert_reqs='CERT_REQUIRED') as pool:
         r=pool.urlopen('GET',p.path or '/',headers={'Host':p.hostname,'Accept-Encoding':'identity',
             'User-Agent':'TradeIntelAI/1.0 (+https://www.tradeintelai.in)'},redirect=False,
             retries=False,timeout=5,preload_content=False)
         try:
+            if r.status in (301,302,307,308) and hops<2:
+                target=urljoin(url,r.headers.get('Location',''))
+                dest=urlsplit(target)
+                if dest.hostname and dest.hostname.removeprefix('www.')==p.hostname.removeprefix('www.'):
+                    return document(target,hops+1)
             if r.status!=200 or 'text/html' not in r.headers.get('Content-Type','').lower():
-                return ''
+                return '',[]
             parser=Visible()
             parser.feed(r.read(600000,decode_content=False).decode('utf8','replace'))
-            return ''.join(parser.parts)
+            links=[]
+            for href in parser.links:
+                link=urldefrag(urljoin(url,href))[0]
+                dest=urlsplit(link)
+                if (dest.scheme=='https' and dest.hostname and dest.hostname.removeprefix('www.')==p.hostname.removeprefix('www.')
+                        and not dest.query and link!=url and link not in links):
+                    links.append(link)
+            links.sort(key=lambda x:'contact' in x.lower())
+            return ''.join(parser.parts),links
         finally:
             r.close()
+
+
+def page(url):
+    return document(url)[0]
 
 
 def invitation(a,host,text):
     if not re.search(r'\b(stock market|financial markets|trading|investing|equity markets)\b',text,re.I):
         return None
-    if not re.search(r'\b(academy|courses?|students?|training|education|learners?)\b',text,re.I):
+    if not re.search(r'\b(academy|courses?|students?|training|education|learners?|financial literacy|investor workshops|learning community)\b',text,re.I):
         return None
     if re.search(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|not accepting',text,re.I):
         return None
@@ -101,12 +123,12 @@ def invitation(a,host,text):
     return None
 
 
-def qualify(a,i,source,url):
+def qualify(a,i,source,url,text=None):
     host=a.daily.domain(source)
     if not host or host!=a.daily.domain(url) or host=='tradeintelai.in':
         return False
     try:
-        evidence=invitation(a,host,page(url))
+        evidence=invitation(a,host,page(url) if text is None else text)
     except (OSError,ValueError,urllib3.exceptions.HTTPError):
         return False
     if not evidence:

@@ -1,20 +1,23 @@
-## Automatic outreach
+# TradeIntel sales operations
 
-Automatic sending starts **off**, even if LIVE_SEND is already true. The existing Vercel research job stays separate from delivery. Use an eligible commercial hosting plan and confirm that your mailbox provider permits the intended outreach. Review bounce messages and opt-outs regularly. SMTP acceptance does not guarantee inbox delivery.
+## What runs automatically
 
-### One-time setup
+The production research schedule requests a run at 08:00 India time. It rotates across 12 audiences and 15 locations, searches for partnership invitations, checks relevant contact pages and finds public questions. After a rotation, a segment with recorded demos or customers can receive an extra search. The dashboard reports recorded outcomes by discovery segment. These are associations, not proof that an email caused a sale.
 
-1. Deploy the latest main branch. Keep LIVE_SEND=true and set CRON_PAUSED=false in Vercel Production. Redeploy after environment changes. Verify **Research > Test mailbox**.
-2. In GitHub open **Settings > Secrets and variables > Actions**. Add repository secret **CRON_SECRET** with the same value as Vercel. Under Variables add **DELIVERY_SCHEDULE** with value **enabled**. Enable Actions if disabled. The workflow targets sales-agent-red-seven.vercel.app. Update that URL if moving domains. Never put the token in the workflow file.
-3. In **Contacts**, check business sources and record the reason for outreach. Import verified contacts from a spreadsheet or connect your consented customer records using the authenticated leads and events APIs. Public discussion participants are never enrolled automatically. Import skips duplicates and reports their row numbers.
-4. In **Overview**, expand the daily limits, review the exact messages and authorize delivery once. Start with a small pilot and monitor replies. Saving limits replaces the legacy daily cap for both manual and automatic sends. Zero disables that audience. Pause stops new automated sends after any in-flight send. To disable manual sends too, set LIVE_SEND=false and redeploy.
-5. In GitHub **Actions > TradeIntel delivery**, use Run workflow to start a real batch or wait for the schedule. Refresh Overview to see results. A workflow run can send real mail immediately after authorization.
+When the campaign is authorized, the morning job can process one bounded delivery batch if time remains. GitHub Actions requests additional batches at minutes 07, 27 and 47 from 03 through 13 UTC. These schedules can be delayed. The dashboard reports the last actual worker request separately from morning research. A batch searches at most once per India clock hour, inspects existing websites, checks replies before sending and rechecks eligibility and limits for each message. An idle worker checks inbox headers about hourly. Demo bookings stop acquisition follow-ups.
 
-The workflow requests batches at minutes 07, 27 and 47 from 03 through 13 UTC (08:37 to 19:17 India time). GitHub schedules can be delayed or skipped and consume Actions minutes. Each batch checks inbox headers before delivery, processes up to 12 per audience, and stops on errors. The optional expanded search adds up to six Brave calls per batch. With the standard schedule that is up to 198 additional calls per day. Leave it unchecked to avoid this extra usage.
+All Brave calls share a database counter. Defaults are 19 requests per day and 500 per calendar month in India, including manual searches and failed requests. Usage before installation or outside this database is excluded. Change BRAVE_DAILY_LIMIT and BRAVE_MONTHLY_LIMIT in Production if needed. Zero disables new searches. The former expanded search mode is retired.
 
-Targets default to 110 per audience per India calendar day. Actual volume depends on verified contacts, consent, provider limits and successful runs. The agent never fills shortages by repeatedly contacting the same person. It uses the reviewed templates for automated messages and reserves Groq-generated copy for manual review. Businesses receive an initial message and at most one follow-up after the configured interval. Consumers receive a welcome or applicable lifecycle message with documented marketing opt-in. A purchase, reply, suppression or prior draft can exclude a contact. Existing pending and approved drafts stay manual. Use **Messages > Use campaign text** to replace an incorrect draft before reviewing it. Check the mailbox Sent folder for uncertain deliveries. Do not retry blindly.
+## Start and monitor
 
-The dashboard shows messages accepted by SMTP, eligible contacts and shortfalls. It does not track opens or automatically process delivery failures. Review bounces and mark invalid addresses closed. Monitor the support inbox because the reply scan only checks recent headers and can also stop outreach on unrelated replies.
+1. Keep DASHBOARD_TOKEN and CRON_SECRET separate and private. Configure your mailbox, verify it and set LIVE_SEND=true and CRON_PAUSED=false when ready. Use a commercial hosting plan and a provider that permits your outreach.
+2. In GitHub Actions secrets set CRON_SECRET to the Vercel value. Set the repository variable DELIVERY_SCHEDULE to enabled. Check the target hostname in the workflow if moving domains.
+3. In Overview review templates and audience limits before authorizing automatic sending. Pause stops new automated sends after any in-flight send. Set LIVE_SEND=false and redeploy to disable all mail including signup codes.
+4. In GitHub Actions run TradeIntel delivery with **check_only** selected to test authentication without sending. Clearing it runs a real batch. Inspect run history and the dashboard heartbeat. A successful diagnostic does not count as a delivery run.
+5. Share the public **/learn** page on your website, in your newsletter or on social channels. Visitors can try a lesson and explicitly subscribe. A code sent to the visitor must be confirmed before enrollment. Codes expire in 15 minutes. Address, IP and global limits apply. Set SIGNUPS_ENABLED=false to disable new signups. This page does not publish or advertise itself.
+6. Record demo bookings, purchases and refunds in Contacts or through authenticated lifecycle events. Check the support inbox for interested replies, bounces and objections. The agent does not negotiate commissions, handle objections, issue refunds or close contracts. Review uncertain deliveries in Sent before taking action.
+
+Daily limits are ceilings, not promises. Previously approved manual records stay eligible. Pending messages remain manual. No cold consumer addresses are collected. No purchase integration is inferred from a signup.
 
 ## Automatic qualification and cost controls
 

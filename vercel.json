@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "fastapi",
   "functions": {
-    "app.py": { "maxDuration": 300, "includeFiles": "dashboard.html" }
+    "app.py": { "maxDuration": 300, "includeFiles": "*.html" }
   },
   "crons": [{ "path": "/api/cron", "schedule": "30 2 * * *" }]
 }

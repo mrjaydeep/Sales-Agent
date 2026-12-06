@@ -171,7 +171,7 @@ def summary(a,c):
                 templates={p:dict(subject=template(p)[0],body=template(p)[1]+a.FOOTER) for p in COPY})
 
 
-def dispatch(a):
+def dispatch(a,research=True,seconds=180):
     if a.setting('LIVE_SEND').lower()!='true' or a.setting('CRON_PAUSED').lower()=='true':
         return {'status':'paused'}
     now=datetime.now(timezone.utc)
@@ -184,13 +184,17 @@ def dispatch(a):
             return {'status':'busy'}
         write(c,'delivery_lock',(now+timedelta(minutes=6)).isoformat())
     report=dict(status='finished',sent=0,started=a.now())
-    token=a.daily.deadline.set(time.monotonic()+180)
+    token=a.daily.deadline.set(time.monotonic()+seconds)
     try:
+        if research:
+            report.update(a.pipeline.replenish(a))
         with a.db() as c:
             ready=list(audience(a,c))
-            expand=settings(c).get('expand',False)
-        if ready:
+            last_sync=c.execute("SELECT value FROM meta WHERE key='inbox_sync'").fetchone()
+        stale=not last_sync or now-datetime.fromisoformat(last_sync['value'])>=timedelta(hours=1)
+        if ready or (stale and a.setting('IMAP_PASSWORD')):
             a.sync_inbox()
+        if ready:
             with a.db() as c:
                 ready=list(audience(a,c))
                 used=counts(a,c)
@@ -213,13 +217,6 @@ def dispatch(a):
                     if d['status']=='queued':
                         a.send(d['id'],automatic=True)
                         report['sent']+=1
-        if expand:
-            a.daily.check_budget()
-            cities=('Mumbai','Delhi','Bengaluru','Chennai','Hyderabad','Pune','Ahmedabad','Kolkata','Jaipur','Indore','Surat','Kochi','Lucknow','Chandigarh')
-            slot=int(time.time()//1200)
-            q=a.QUERIES[(slot//len(cities))%len(a.QUERIES)]+' '+cities[slot%len(cities)]
-            report['new_leads']=sum(r['new'] for r in a.discover(q,10))
-            report['suggestions']=a.daily.contacts(a,5)
     except Exception as exc:
         report['status']='stopped'
         report['reason']=str(exc) if isinstance(exc,ValueError) and type(exc) is ValueError else type(exc).__name__

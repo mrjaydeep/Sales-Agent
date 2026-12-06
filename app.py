@@ -6,6 +6,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from contextlib import contextmanager
 import sys
+import time
+import signup
+import pipeline
 import autonomy
 import campaigns
 import daily
@@ -108,6 +111,8 @@ def add_lead(x):
 def search(query,count=10):
     daily.check_budget()
     if not setting('BRAVE_API_KEY'): raise ValueError('Set BRAVE_API_KEY in .env to enable live research')
+    if not pipeline.reserve(sys.modules[__name__]):
+        raise ValueError('Brave search budget reached. Existing contacts can still be processed.')
     r=requests.get('https://api.search.brave.com/res/v1/web/search',headers={'X-Subscription-Token':setting('BRAVE_API_KEY'),'Accept':'application/json'},params={'q':query,'count':count,'country':'IN','search_lang':'en'},timeout=30)
     r.raise_for_status(); return r.json().get('web',{}).get('results',[])
 
@@ -226,6 +231,9 @@ def record_event(i,x):
     with db() as c:
         l=get_lead(c,i)
         cur=c.execute('INSERT INTO events(lead_id,event,amount,external_id,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',(i,x.event,x.amount_paise,x.external_id,now()))
+        if cur.rowcount and x.event=='demo_booked' and l['stage'] in ('new','contacted','replied'):
+            c.execute("UPDATE leads SET stage='demo' WHERE id=?",(i,))
+            c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved','queued')",(i,))
         if cur.rowcount and x.event in ('subscription_purchased','partner_closed'):
             c.execute("UPDATE leads SET stage='customer' WHERE id=? AND stage NOT IN ('unsubscribed','declined')",(i,)); c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id=? AND status IN ('pending','approved','queued')",(i,))
         if cur.rowcount and x.event in ('gold_purchased','subscription_purchased'):
@@ -263,8 +271,9 @@ def sync_inbox():
                     if not addr or not c.execute("SELECT 1 FROM leads WHERE email=?",(addr,)).fetchone(): continue
                     if re.search(r'\b(unsubscribe|remove me|stop emailing)\b',msg.get('Subject',''),re.I): stop_contact(c,addr,'Inbox subject opt-out')
                     else:
+                        c.execute("INSERT INTO events(lead_id,event,amount,external_id,created) SELECT id,'reply_received',0,'inbox-reply-' || CAST(id AS TEXT),? FROM leads WHERE email=? ON CONFLICT DO NOTHING",(now(),addr))
                         # Conservative: stop outreach on any incoming message from a known contact.
-                        c.execute("UPDATE leads SET stage='replied' WHERE email=? AND stage NOT IN ('unsubscribed','declined','customer','closed')",(addr,))
+                        c.execute("UPDATE leads SET stage='replied' WHERE email=? AND stage NOT IN ('unsubscribed','declined','customer','closed','demo')",(addr,))
                         c.execute("UPDATE drafts SET status='cancelled' WHERE lead_id IN (SELECT id FROM leads WHERE email=?) AND status IN ('pending','approved','queued')",(addr,))
                     found+=1
             c.execute("INSERT INTO meta VALUES('inbox_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(now(),))
@@ -356,13 +365,10 @@ def _cycle(research=True):
         except TimeoutError: raise
         except Exception as e: errors.append(name+' failed ('+type(e).__name__+')')
     if research:
-        cities = ('Mumbai','Delhi','Bengaluru','Chennai','Hyderabad','Pune','Ahmedabad',
-                  'Kolkata','Jaipur','Indore','Surat','Kochi','Lucknow','Chandigarh')
-        day = datetime.now(IST).date().toordinal()
-        for index,query in enumerate(QUERIES):
-            city = cities[(day + index * 3) % len(cities)]
-            step('prospects '+city,lambda:len(discover(query+' '+city,count=5)))
-        step('contacts',lambda:daily.contacts(sys.modules[__name__]))
+        for index in range(4):
+            step('market '+str(index+1),lambda:pipeline.discover(sys.modules[__name__]))
+        step('contacts',lambda:daily.contacts(sys.modules[__name__],limit=2))
+        step('site_checks',lambda:pipeline.inspect_sites(sys.modules[__name__]))
         step('qualified_existing',lambda:daily.recheck(sys.modules[__name__]))
         step('intent',lambda:len(find_intent(count=3)))
     daily.check_budget()
@@ -420,7 +426,18 @@ def cron(authorization: str=Header(default='')):
         raise HTTPException(503,'Connect PostgreSQL and redeploy')
     if not all(setting(k) for k in ('DASHBOARD_TOKEN','BRAVE_API_KEY')):
         raise HTTPException(503,'Configure dashboard and Brave credentials')
+    started=time.monotonic()
     result = daily.tick(sys.modules[__name__], scheduled=True)
+    # A single bounded morning batch covers missed external scheduler runs.
+    if result.get('status') in ('finished','partial') and time.monotonic()-started<190:
+        with db() as c:
+            pipeline.lock(c,'morning_batch')
+            day=datetime.now(IST).date().isoformat()
+            due=campaigns.settings(c)['enabled'] and campaigns.read(c,'morning_batch',None)!=day
+            if due:
+                campaigns.write(c,'morning_batch',day)
+        if due:
+            result=dict(result,delivery=campaigns.dispatch(sys.modules[__name__],research=False,seconds=min(150,225-int(time.monotonic()-started))))
     if result.get('status') in ('failed','partial'):
         raise HTTPException(503,'Research incomplete. Review the dashboard run status.')
     return result
@@ -431,13 +448,23 @@ def attempt(fn,*args):
     except requests.RequestException: raise HTTPException(502,'External API request failed. Check configuration and provider limits.')
     except Exception: raise HTTPException(500,'Operation failed. Check local logs/configuration.')
 
+@app.get('/learn',response_class=HTMLResponse)
+def lesson():
+    return (ROOT/'learn.html').read_text(encoding='utf-8')
+
+
+@app.post('/api/signup')
+def signup_request(x:signup.Signup,request:signup.Request):
+    return signup.process(sys.modules[__name__],x,request)
+
+
 @app.get('/',response_class=HTMLResponse)
 def home(): return (ROOT/'dashboard.html').read_text(encoding='utf-8')
 @app.get('/api/state',dependencies=[Depends(auth)])
 def state():
     with db() as c:
         last=c.execute("SELECT value FROM meta WHERE key='daily'").fetchone()
-        return {'consent_configured':bool(setting('CONSENT_SECRET')),'groq':autonomy.usage(sys.modules[__name__],c),'background_ai':setting('GROQ_BACKGROUND').lower()=='true','campaign':campaigns.summary(sys.modules[__name__],c),'paused':setting('CRON_PAUSED').lower()=='true','schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
+        return {'pipeline':pipeline.insights(sys.modules[__name__],c),'consent_configured':bool(setting('CONSENT_SECRET')),'groq':autonomy.usage(sys.modules[__name__],c),'background_ai':setting('GROQ_BACKGROUND').lower()=='true','campaign':campaigns.summary(sys.modules[__name__],c),'paused':setting('CRON_PAUSED').lower()=='true','schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
                 'last':json.loads(last['value']) if last else {},
                 'mail_configured':all(setting(k) for k in ('SMTP_USER','SMTP_PASSWORD','IMAP_USER','IMAP_PASSWORD')),
                 'suggestions':{r['lead']:dict(r) for r in c.execute("SELECT * FROM research WHERE address!='' AND address NOT IN (SELECT email FROM suppress)")},
@@ -608,6 +635,8 @@ def standard_only():
 
 @app.post('/api/campaign',dependencies=[Depends(auth)])
 def configure_campaign(x:CampaignSettings):
+    if x.expand:
+        raise HTTPException(400,'Expanded search is retired. Use the shared Brave limits.')
     if x.enabled:
         if setting('LIVE_SEND').lower()!='true' or setting('CRON_PAUSED').lower()=='true':
             raise HTTPException(409,'Set LIVE_SEND=true and CRON_PAUSED=false before enabling')
@@ -618,12 +647,16 @@ def configure_campaign(x:CampaignSettings):
 
 
 @app.post('/api/dispatch')
-def dispatch(authorization:str=Header(default='')):
+def dispatch(authorization:str=Header(default=''),check_only:bool=False):
     secret=setting('CRON_SECRET')
     if not secret or secret==setting('DASHBOARD_TOKEN') or not secrets.compare_digest(authorization,'Bearer '+secret):
         raise HTTPException(401,'Invalid scheduler credentials')
     if setting('VERCEL') and setting('VERCEL_ENV')!='production':
         raise HTTPException(403,'Production only')
+    with db() as c:
+        if check_only:
+            return {'status':'authenticated','delivery_attempted':False}
+        campaigns.write(c,'worker_seen',now())
     report=campaigns.dispatch(sys.modules[__name__])
     if report['status']=='stopped':
         raise HTTPException(503,'Delivery stopped. Check dashboard.')

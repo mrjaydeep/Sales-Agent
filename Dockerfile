@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY autonomy.py campaigns.py postgres_store.py daily.py app.py dashboard.html runner.py ./
+COPY pipeline.py signup.py learn.html autonomy.py campaigns.py postgres_store.py daily.py app.py dashboard.html runner.py ./
 RUN mkdir -p /data && useradd -m growth && chown -R growth:growth /data /app
 USER growth
 ENV GROWTH_DB=/data/growth.db

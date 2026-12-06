@@ -8,6 +8,10 @@ An approval-first B2B and B2C sales workspace for https://www.tradeintelai.in. I
 
 The instructions below describe manual mode unless stated otherwise. Automatic delivery is a separate opt-in workflow with its own audience limits.
 
+## New sales workflow
+
+Share the public /learn lesson for confirmed consumer signups. See [current schedules, budgets and delivery controls](DELIVERY.md) for the hosted workflow. The older desktop runner described below is optional.
+
 ## What works
 
 - B2B research: Brave Search finds public business pages, stores title, URL and description, deduplicates by URL and email, and scores potential fit using transparent keyword rules. A person must confirm relevance, public business contact and outreach eligibility before drafting. It does not scrape LinkedIn or harvest private contact details.
