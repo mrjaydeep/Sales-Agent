@@ -1,6 +1,7 @@
 """Daily research in the single dashboard process."""
 import time
 from contextvars import ContextVar
+import qualification
 import campaigns
 import autonomy
 import html
@@ -49,7 +50,7 @@ def contacts(a,limit=12):
     for row in rows:
         lead, source = row['id'], row['source']
         host = domain(source)
-        if not re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}',host) or host=='example.com':
+        if not re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}',host) or host=='example.com' or not qualification.source_allowed(source):
             continue
         results=a.search(f'site:{host} partnership collaboration enquiries contact email',5)
         address,url=candidate(host,results)

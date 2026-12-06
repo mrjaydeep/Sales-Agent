@@ -2,6 +2,7 @@
 from datetime import datetime,timedelta,timezone
 import re
 import campaigns
+import qualification
 
 MARKETS=[
  ('Academies','stock market training academy'),
@@ -69,7 +70,10 @@ def next_query(a,hourly=False):
     round_no=n//(len(MARKETS)+1)
     city=CITIES[(n%len(MARKETS)+round_no)%len(CITIES)]
     term=TERMS[(n+round_no+round_no//len(CITIES))%len(TERMS)]
-    return group,f'{phrase} {term} {city} India contact'
+    # Rotate between finding relevant organisations and finding explicit invitations.
+    market='stock market' if group in ('College clubs','Workplace learning') else ''
+    focus=term if round_no%2 else 'courses workshops education'
+    return group,' '.join(x for x in (phrase,market,focus,city,'India') if x)
 
 
 def discover(a,hourly=False):
@@ -82,7 +86,7 @@ def discover(a,hourly=False):
     added=0
     for item in a.search(q,12):
         url=item.get('url','')
-        if not a.public_url(url) or len(url)>1000:
+        if not qualification.source_allowed(url) or len(url)>1000:
             continue
         host=a.daily.domain(url)
         if host in known or any(host==x or host.endswith('.'+x) for x in SKIP):
@@ -90,14 +94,19 @@ def discover(a,hourly=False):
         name=re.sub('<[^>]*>','',item.get('title','')).strip()[:180]
         if not name:
             continue
+        notes=re.sub('<[^>]*>','',item.get('description',''))[:1800]
+        fit=qualification.assess(name+' '+notes,url)
+        if fit['verdict']!='Likely fit':
+            continue
         try:
-            i,new=a.add_lead(a.LeadIn(name=name,source=url,notes=item.get('description','')[:1800]))
+            i,new=a.add_lead(a.LeadIn(name=name,source=url,notes=notes))
         except (ValueError,a.sqlite3.IntegrityError):
             continue
         known.add(host)
         if new:
             with a.db() as c:
                 campaigns.write(c,'segment:'+str(i),group)
+                campaigns.write(c,'fit:'+str(i),dict(fit,source=url,checked_site=False))
             added+=1
     return added
 
@@ -114,22 +123,30 @@ def inspect_sites(a,limit=4):
         a.daily.check_budget()
         source=row['source']
         host=a.daily.domain(source)
-        if not host or any(host==x or host.endswith('.'+x) for x in SKIP):
+        if not host or not qualification.source_allowed(source):
             continue
         url=source if source.startswith('https://') else 'https://'+host+'/'
         try:
             text,links=a.autonomy.document(url)
+            fit=qualification.assess(text,url)
+            fit.update(source=url,checked_site=bool(text))
             matched=a.autonomy.qualify(a,row['id'],source,url,text=text)
             for link in links[:2]:
                 if matched:
                     break
                 a.daily.check_budget()
-                matched=a.autonomy.qualify(a,row['id'],source,link)
+                matched=a.autonomy.qualify(a,row['id'],source,link,
+                                             audience_text=text, audience_url=url)
         except TimeoutError:
             raise
         except (OSError,ValueError,a.autonomy.urllib3.exceptions.HTTPError):
             matched=False
+            fit=dict(score=0,verdict='Site unavailable',evidence=[],source=url,checked_site=False)
+        if not fit['checked_site'] and fit['verdict']=='Weak fit':
+            fit['verdict']='Site unavailable'
         with a.db() as c:
+            if not matched and not c.execute('SELECT eligible FROM leads WHERE id=?',(row['id'],)).fetchone()['eligible']:
+                campaigns.write(c,'fit:'+str(row['id']),fit)
             c.execute("INSERT INTO research VALUES(?,'','',?) ON CONFLICT(lead) DO UPDATE SET checked=excluded.checked",
                       (row['id'],a.now()))
         qualified+=int(matched)
@@ -157,9 +174,12 @@ def insights(a,c):
     sent={r['lead_id'] for r in c.execute("SELECT DISTINCT lead_id FROM drafts WHERE status='sent'")}
     demos={r['lead_id'] for r in c.execute("SELECT lead_id FROM events WHERE event='demo_booked'")}
     replies={r['lead_id'] for r in c.execute("SELECT lead_id FROM events WHERE event='reply_received'")}
+    profiles={int(r['key'].split(':')[1]):a.json.loads(r['value']) for r in
+              c.execute('SELECT * FROM meta WHERE key LIKE ?',('fit:%',))}
     groups={}
+    fit_by_lead={}
     attention=[]
-    for r in c.execute('SELECT id,name,kind,stage FROM leads'):
+    for r in c.execute('SELECT id,name,kind,stage,source,notes,eligible,verified FROM leads'):
         i=r['id']
         name=segments.get(i,'Consumers' if r['kind']=='b2c' else 'Other businesses')
         g=groups.setdefault(name,dict(leads=0,sent=0,replies=0,demos=0,customers=0))
@@ -168,8 +188,12 @@ def insights(a,c):
         g['replies']+=int(i in replies or r['stage']=='replied')
         g['demos']+=int(i in demos)
         g['customers']+=int(r['stage']=='customer')
+        if r['kind']=='b2b':
+            profile=profiles.get(i) or qualification.assess(r['name']+' '+r['notes'],r['source'])
+            permission='Contact verified' if r['eligible'] and r['verified'] else 'No verified invitation'
+            fit_by_lead[i]=dict(profile,permission=permission)
         if r['stage']=='replied':
             attention.append(r['name'])
-    return dict(groups=groups,replies=attention,search=budget(a,c),
+    return dict(groups=groups,fit=fit_by_lead,replies=attention,search=budget(a,c),
                 scheduled=campaigns.read(c,'scheduled_result',{}),
                 heartbeat=campaigns.read(c,'worker_seen',None))

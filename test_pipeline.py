@@ -38,7 +38,7 @@ class PipelineTests(unittest.TestCase):
             get.assert_called_once()
 
     def test_rotation_and_duplicate_domains(self):
-        results=[dict(url='https://school.in/'+path,title='Market education') for path in ('about','contact')]
+        results=[dict(url='https://school.in/'+path,title='Stock market education academy') for path in ('about','contact')]
         with patch.object(a,'search',return_value=results) as search:
             self.assertEqual(a.pipeline.discover(a),1)
             self.assertEqual(a.pipeline.discover(a),0)
@@ -89,3 +89,30 @@ class PipelineTests(unittest.TestCase):
         with patch.dict(os.environ,DASHBOARD_TOKEN='private',SIGNUPS_ENABLED='true'):
             TestClient(a.app).post('/api/signup',json={'email':'reader@fixture.local','consent':True})
         self.smtp.send_message.assert_not_called()
+
+    def test_research_filters_observed_false_positives(self):
+        results=[
+            dict(url='https://blog.google/gemini',title='Gemini adds finance skills'),
+            dict(url='https://school.in/report.pdf',title='Investing courses'),
+            dict(url='https://university.in/notices',title='Financial assistance for research proposals'),
+            dict(url='https://academy.in/courses',title='Stock market academy',description='Our courses teach investing'),
+        ]
+        with patch.object(a,'search',return_value=results):
+            self.assertEqual(a.pipeline.discover(a),1)
+        state=a.state()
+        lead=state['leads'][0]
+        fit=state['pipeline']['fit'][lead['id']]
+        self.assertEqual(fit['verdict'],'Likely fit')
+        self.assertEqual(fit['permission'],'No verified invitation')
+        self.assertFalse(lead['eligible'])
+
+    def test_enrichment_links_two_official_pages(self):
+        source='https://academy.in/courses'
+        partner='https://academy.in/partnerships'
+        lead=a.add_lead(a.LeadIn(name='Trading academy',source=source))[0]
+        with patch.object(a.autonomy,'document',return_value=('Our stock market courses', [partner])),patch.object(a.autonomy,'page',return_value='Partnership enquiries\npartnerships@academy.in'):
+            self.assertEqual(a.pipeline.inspect_sites(a),1)
+        fit=a.state()['pipeline']['fit'][lead]
+        self.assertEqual(fit['invitation'],partner)
+        self.assertEqual(fit['source'],source)
+        self.assertEqual(fit['permission'],'Contact verified')

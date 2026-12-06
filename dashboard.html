@@ -94,7 +94,7 @@ function renderCampaign(){
  }
  const suggestions=S.leads.filter(l=>S.suggestions[l.id]&&!l.email).length;
  const g=S.groq;
- $('autonomy').textContent='Automatic qualification is on. Businesses need a published partnership invitation. Other suggestions are skipped. Consumer consent API '+(S.consent_configured?'key configured':'not configured')+'. Groq requests reserved today '+g.day.used+'/'+g.day.limit+', this month '+g.month.used+'/'+g.month.limit+'. Background Groq '+(S.background_ai?'on':'off')+'.';
+ $('autonomy').textContent='Audience fit and sending eligibility are scored separately. A relevant business can stay in Contacts while the agent looks for a published invitation. Consumer consent API '+(S.consent_configured?'key configured':'not configured')+'. Groq requests reserved today '+g.day.used+'/'+g.day.limit+', this month '+g.month.used+'/'+g.month.limit+'. Background Groq '+(S.background_ai?'on':'off')+'.';
  $('next').textContent=suggestions+' optional contact suggestions / '+S.drafts.filter(d=>d.status==='pending').length+' manual drafts pending'+(S.paused?' / CRON_PAUSED is on':'');
  $('delivery').textContent=last.started?'Last delivery batch '+new Date(last.started).toLocaleString()+' / '+last.status+' / '+last.sent+' sent '+(last.reason||''):'No delivery batch recorded. Check the GitHub Actions schedule after authorization.';
  $('templates').replaceChildren();

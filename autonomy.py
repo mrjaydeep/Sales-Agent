@@ -7,6 +7,7 @@ from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urljoin, urldefrag
 import urllib3
+import qualification
 import campaigns
 
 background = ContextVar('background', default=False)
@@ -101,15 +102,14 @@ def page(url):
     return document(url)[0]
 
 
-def invitation(a,host,text):
-    if not re.search(r'\b(stock market|financial markets|trading|investing|equity markets)\b',text,re.I):
-        return None
-    if not re.search(r'\b(academy|courses?|students?|training|education|learners?|financial literacy|investor workshops|learning community)\b',text,re.I):
+def invitation(a,host,text,audience_text='',source=None):
+    fit=qualification.assess(text+'\n'+audience_text,source or 'https://'+host+'/')
+    if fit['verdict']!='Likely fit':
         return None
     if re.search(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|not accepting',text,re.I):
         return None
-    for line in text.splitlines():
-        line=' '.join(line.split())
+    lines=[' '.join(line.split()) for line in text.splitlines() if line.strip()]
+    for index,line in enumerate(lines):
         if len(line)>350 or not re.search(r'\b(partnerships?|collaborations?)\b',line,re.I):
             continue
         if not re.search(r'\b(?:partnerships?|collaborations?)\s+(?:enquiries|inquiries|proposals|requests|opportunities)\b|'
@@ -117,24 +117,34 @@ def invitation(a,host,text):
             continue
         if re.search(r'\b(not|never|no|only|closed|unavailable)\b',line,re.I):
             continue
+        # Accept a dedicated role mailbox immediately below a heading such as
+        # "Partnership enquiries". Generic info addresses still need explicit context.
+        next_line=lines[index+1] if index+1<len(lines) else ''
+        if '@' not in line and re.fullmatch(r'(?:email(?: us)?[: ]+)?(?:partners?|partnerships|collaboration|biz)@[\w.-]+\.[a-z]{2,}',next_line,re.I):
+            line=line+' '+next_line
         addresses=re.findall(r'[\w.+-]+@[\w.-]+\.[a-z]{2,}',line.lower())
-        if len(addresses)==1 and a.daily.ROLE.fullmatch(addresses[0]) and addresses[0].split('@')[1]==host:
+        if len(addresses)==1 and (a.daily.ROLE.fullmatch(addresses[0]) or addresses[0].startswith('biz@')) and addresses[0].split('@')[1]==host:
             return addresses[0],line
     return None
 
 
-def qualify(a,i,source,url,text=None):
+def qualify(a,i,source,url,text=None,audience_text='',audience_url=''):
     host=a.daily.domain(source)
-    if not host or host!=a.daily.domain(url) or host=='tradeintelai.in':
+    if not host or host!=a.daily.domain(url) or not qualification.source_allowed(url):
         return False
     try:
-        evidence=invitation(a,host,page(url) if text is None else text)
+        if audience_text and (not audience_url or a.daily.domain(audience_url)!=host or not qualification.source_allowed(audience_url)):
+            return False
+        page_text=page(url) if text is None else text
+        evidence=invitation(a,host,page_text,audience_text,url)
     except (OSError,ValueError,urllib3.exceptions.HTTPError):
         return False
     if not evidence:
         return False
     addr,line=evidence
     notes='Public partnership invitation checked '+a.now()+' on '+url+' | '+line
+    if audience_url and audience_url!=url:
+        notes+=' | Learning offer: '+audience_url
     with a.db() as c:
         c.execute("INSERT INTO meta VALUES('qualification_lock','0') ON CONFLICT(key) DO UPDATE SET value=meta.value")
         if c.execute('SELECT 1 FROM suppress WHERE email=?',(addr,)).fetchone():
@@ -144,6 +154,10 @@ def qualify(a,i,source,url,text=None):
         lead=a.get_lead(c,i)
         if lead['source']!=source or not a.valid_email(addr):
             return False
-        return bool(c.execute("""UPDATE leads SET email=?,notes=?,verified=1,eligible=1,score=?
+        updated=bool(c.execute("""UPDATE leads SET email=?,notes=?,verified=1,eligible=1,score=?
             WHERE id=? AND kind='b2b' AND stage='new' AND email='' AND verified=0 AND eligible=0""",
             (addr,notes,a.score_lead(lead['name'],notes,'b2b',True,True),i)).rowcount)
+        if updated:
+            fit=qualification.assess(page_text+'\n'+audience_text,url)
+            campaigns.write(c,'fit:'+str(i),dict(fit,source=audience_url or url,invitation=url,checked_site=True))
+        return updated

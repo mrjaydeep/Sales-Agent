@@ -36,7 +36,7 @@ class PostgresTests(unittest.TestCase):
                     with self.assertRaises(ValueError),a.db() as c:
                         migrate(source,c.raw)
                     self.assertGreater(a.add_lead(a.LeadIn(name='Other',source='https://other.in'))[0],i)
-                    result=[dict(url='https://school.in/contact',title='School',description='info@school.in')]
+                    result=[dict(url='https://school.in/contact',title='School',description='Stock market courses, info@school.in')]
                     with patch.object(a.autonomy,'document',return_value=('',[])),patch.object(a.autonomy,'page',return_value=''),patch.object(a,'search',return_value=result),patch.object(a,'ai',return_value='Example'):
                         with TestClient(a.app) as client:
                             for _ in range(2):

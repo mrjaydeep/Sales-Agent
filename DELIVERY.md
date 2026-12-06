@@ -42,3 +42,10 @@ Example withdrawal body
 ```
 
 Suppression takes priority over subsequent enrollment. Registration, purchases and public forum posts alone do not count as marketing permission. The endpoint needs the actual signup backend to call it. Existing authenticated lifecycle events still determine which customer template applies. Automatic delivery remains controlled by the separate campaign switch.
+## How prospects qualify
+
+Research scores audience fit separately from permission to send. A market or investing topic adds 40 points. A learning audience or programme adds 30. A direct education or investment club match adds 20. Evidence of an active offering adds 10. A likely fit needs both market and audience evidence, or a direct match such as a trading academy or investment club. The score describes observed relevance. It is not a probability of conversion.
+
+Discovery filters weak results and excludes social profiles, common directories and downloadable documents. The agent checks organisation pages for stronger evidence. An eligible business has a published partnership invitation and a same-domain business mailbox. The learning offer and invitation can be on separate pages of the same site. Eligible leads are still subject to opt-outs, duplicates, delivery limits and campaign authorization. Consumers enter through verified opt-in. The Contacts view shows the fit, supporting signals and contact status. Historical records remain visible.
+
+This uses Brave and public website checks within the existing budget. It requires no additional provider key or routine Groq use.

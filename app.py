@@ -9,6 +9,7 @@ import sys
 import time
 import signup
 import pipeline
+import qualification
 import autonomy
 import campaigns
 import daily
@@ -116,12 +117,14 @@ def search(query,count=10):
     r=requests.get('https://api.search.brave.com/res/v1/web/search',headers={'X-Subscription-Token':setting('BRAVE_API_KEY'),'Accept':'application/json'},params={'q':query,'count':count,'country':'IN','search_lang':'en'},timeout=30)
     r.raise_for_status(); return r.json().get('web',{}).get('results',[])
 
-def discover(query='',count=10):
+def discover(query='',count=10,filter_fit=False):
     result=[]
     for q in [query] if query else QUERIES:
         for item in search(q,count):
             url=item.get('url',''); name=re.sub('<[^>]*>','',item.get('title','')).strip()[:180]; notes=re.sub('<[^>]*>','',item.get('description',''))[:2200]
             if not name or not public_url(url): continue
+            if filter_fit and qualification.assess(name+' '+notes,url)['verdict']!='Likely fit':
+                continue
             try:
                 i,new=add_lead(LeadIn(name=name,source=url,notes=notes)); result.append({'id':i,'new':new,'name':name})
             except (ValueError,sqlite3.IntegrityError): continue
@@ -473,7 +476,7 @@ def state():
 def lead_new(x:LeadIn): return attempt(add_lead,x)
 @app.post('/api/discover',dependencies=[Depends(auth)])
 def research(x:SearchIn):
-    results=attempt(discover,x.query,x.count)
+    results=attempt(discover,x.query,x.count,True)
     # Check the returned pages directly without buying extra search requests.
     for item in results[:12]:
         with db() as c:
