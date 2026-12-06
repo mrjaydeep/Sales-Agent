@@ -1,6 +1,7 @@
 """Daily research in the single dashboard process."""
 import time
 from contextvars import ContextVar
+import autonomy
 import html
 import json
 import logging
@@ -49,13 +50,37 @@ def contacts(a,limit=12):
         host = domain(source)
         if not re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}',host) or host=='example.com':
             continue
-        address,url = candidate(host,a.search(f'site:{host} contact email "@{host}"',5))
+        results=a.search(f'site:{host} partnership collaboration enquiries contact email',5)
+        address,url=candidate(host,results)
+        pages=[x.get('url','') for x in results if domain(x.get('url',''))==host]
+        targets = [u for u in dict.fromkeys([url]+pages+[source]) if u]
+        for target in targets[:2]:
+            check_budget()
+            if target and autonomy.qualify(a,lead,source,target):
+                with a.db() as c:
+                    address=a.get_lead(c,lead)['email']
+                url=target
+                break
         with a.db() as c:
             if address and c.execute('SELECT 1 FROM suppress WHERE email=?',(address,)).fetchone():
                 address,url = '', ''
             c.execute('INSERT INTO research VALUES(?,?,?,?) ON CONFLICT(lead) DO UPDATE SET address=excluded.address,url=excluded.url,checked=excluded.checked',(lead,address,url,a.now()))
         found += bool(address)
     return found
+
+
+def recheck(a):
+    with a.db() as c:
+        rows=c.execute("""SELECT l.id,l.source,r.url FROM leads l JOIN research r ON l.id=r.lead
+            WHERE l.kind='b2b' AND l.stage='new' AND l.email='' AND r.address!=''
+            ORDER BY r.checked LIMIT 5""").fetchall()
+    count=0
+    for row in rows:
+        check_budget()
+        count+=autonomy.qualify(a,row['id'],row['source'],row['url'])
+        with a.db() as c:
+            c.execute('UPDATE research SET checked=? WHERE lead=?',(a.now(),row['id']))
+    return count
 
 
 def save(a, data):

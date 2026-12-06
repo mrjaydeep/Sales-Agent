@@ -15,3 +15,27 @@ The workflow requests batches at minutes 07, 27 and 47 from 03 through 13 UTC (0
 Targets default to 110 per audience per India calendar day. Actual volume depends on verified contacts, consent, provider limits and successful runs. The agent never fills shortages by repeatedly contacting the same person. It uses the reviewed templates for automated messages and reserves Groq-generated copy for manual review. Businesses receive an initial message and at most one follow-up after the configured interval. Consumers receive a welcome or applicable lifecycle message with documented marketing opt-in. A purchase, reply, suppression or prior draft can exclude a contact. Existing pending and approved drafts stay manual. Use **Messages > Use campaign text** to replace an incorrect draft before reviewing it. Check the mailbox Sent folder for uncertain deliveries. Do not retry blindly.
 
 The dashboard shows messages accepted by SMTP, eligible contacts and shortfalls. It does not track opens or automatically process delivery failures. Review bounces and mark invalid addresses closed. Monitor the support inbox because the reply scan only checks recent headers and can also stop outreach on unrelated replies.
+
+## Automatic qualification and cost controls
+
+Daily research checks relevant public HTTPS pages. A business qualifies only when the page contains market education context, an explicit partnership invitation and a matching role mailbox on the same domain. The CRM saves the source, wording and time. Generic contacts, uncertain matches, suppressed addresses and already represented domains are skipped. These rules cannot establish legal permission or guarantee mailbox deliverability. Review your campaign policy before enabling automatic delivery. A manual prospect search also checks up to 12 returned pages. No extra paid search mode is enabled by this change.
+
+Qualification and automatic email delivery use zero model calls. Scheduled research uses offline briefs by default. Manual AI requests have shared limits of 2 per India calendar day and 40 per month per database. Set GROQ_DAILY_LIMIT or GROQ_MONTHLY_LIMIT to zero to block all Groq calls. Each attempt reserves capacity before the request, including failures. Prompts are limited to 3,200 UTF-8 bytes and completions to 600 tokens. These are usage limits, not a currency guarantee. Other applications using the same key have separate usage. GROQ_BACKGROUND=true allows research to share the same allowance. The dashboard shows remaining usage information.
+
+### Connect consumer signups once
+
+Set a new private CONSENT_SECRET in Vercel Production and in the trusted TradeIntel backend. Redeploy. Send POST requests from that backend to https://sales-agent-red-seven.vercel.app/api/consent with Authorization set to Bearer followed by that secret. Never expose it in browser code. Only notify the agent after verifying email ownership and recording explicit marketing permission. Send withdrawals promptly, even if the contact has not yet been imported.
+
+Example enrollment body
+
+```json
+{"email":"customer@example.com","name":"Example","reference":"consent-record-123","opted_in":true,"email_verified":true}
+```
+
+Example withdrawal body
+
+```json
+{"email":"customer@example.com","reference":"withdrawal-124","opted_in":false}
+```
+
+Suppression takes priority over subsequent enrollment. Registration, purchases and public forum posts alone do not count as marketing permission. The endpoint needs the actual signup backend to call it. Existing authenticated lifecycle events still determine which customer template applies. Automatic delivery remains controlled by the separate campaign switch.

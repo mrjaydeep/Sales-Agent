@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from contextlib import contextmanager
 import sys
+import autonomy
 import campaigns
 import daily
 import postgres_store
@@ -22,7 +23,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SITE = 'https://www.tradeintelai.in'
 EMAIL_RE = re.compile(r'^[A-Za-z0-9.!#$%&\'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$')
 LOCK = threading.RLock()
-QUERIES = ['India stock market education institute contact partnership', 'India trading education academy official website contact', 'Indian financial education newsletter community contact', 'Indian stock market education creator business contact']
+QUERIES = ['India stock market academy partnership enquiries email collaboration', 'India trading education academy official website contact', 'Indian financial education newsletter community contact', 'Indian stock market education creator business contact']
 INTENT = ['site:reddit.com India how to understand FII DII data stock market', 'site:reddit.com India market research tools stock market dashboard', 'India stock market education how to interpret option chain']
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -123,6 +124,8 @@ def discover(query='',count=10):
 
 def ai(prompt):
     daily.check_budget()
+    if autonomy.background.get() and setting('GROQ_BACKGROUND').lower()!='true':
+        return None
     groq = setting('GROQ_API_KEY')
     key = groq or setting('MODEL_API_KEY')
     if key:
@@ -132,12 +135,19 @@ def ai(prompt):
         else:
             endpoint = 'https://api.meta.ai/v1/chat/completions'
             model = setting('META_MODEL') or 'muse-spark-1.3'
+        payload={'model':model,'messages':[{'role':'user','content':prompt}]}
+        if groq:
+            if not autonomy.reserve(sys.modules[__name__]):
+                return None
+            payload['messages'][0]['content']=prompt.encode('utf8')[:3200].decode('utf8','ignore')
+            payload['max_completion_tokens']=600
         response = requests.post(
             endpoint,
             headers={'Authorization': 'Bearer ' + key},
-            json={'model': model,
-                  'messages': [{'role': 'user', 'content': prompt}]},
+            json=payload,
             timeout=(10, 120), allow_redirects=False)
+        if groq and response.status_code in (402,429):
+            return None
         response.raise_for_status()
         choices = response.json().get('choices') or []
         body = choices[0]['message'].get('content') if choices else None
@@ -331,7 +341,11 @@ def run_cycle(research=True):
     if not CYCLE_LOCK.acquire(blocking=False):
         raise ValueError('Research is already running')
     try:
-        return _cycle(research)
+        token=autonomy.background.set(True)
+        try:
+            return _cycle(research)
+        finally:
+            autonomy.background.reset(token)
     finally:
         CYCLE_LOCK.release()
 
@@ -349,6 +363,7 @@ def _cycle(research=True):
             city = cities[(day + index * 3) % len(cities)]
             step('prospects '+city,lambda:len(discover(query+' '+city,count=5)))
         step('contacts',lambda:daily.contacts(sys.modules[__name__]))
+        step('qualified_existing',lambda:daily.recheck(sys.modules[__name__]))
         step('intent',lambda:len(find_intent(count=3)))
     daily.check_budget()
     if setting('IMAP_USER') and setting('IMAP_PASSWORD'): step('inbox',sync_inbox)
@@ -360,6 +375,9 @@ def _cycle(research=True):
             leads=[]  # Scheduled delivery owns new drafts while automation is enabled.
     made=[]
     for l in leads:
+        # Keep automatically enrolled contacts available to the delivery worker.
+        if l['notes'].startswith(('Public partnership invitation checked ','TradeIntel opt-in ')):
+            continue
         daily.check_budget()
         if l['kind']=='b2b': purposes=['initial'] if l['stage']=='new' else ['followup']
         else:
@@ -400,8 +418,8 @@ def cron(authorization: str=Header(default='')):
         return {'status':'paused'}
     if not (setting('DATABASE_URL') or setting('POSTGRES_URL')):
         raise HTTPException(503,'Connect PostgreSQL and redeploy')
-    if not all(setting(k) for k in ('DASHBOARD_TOKEN','BRAVE_API_KEY','GROQ_API_KEY')):
-        raise HTTPException(503,'Configure dashboard, Brave and Groq credentials')
+    if not all(setting(k) for k in ('DASHBOARD_TOKEN','BRAVE_API_KEY')):
+        raise HTTPException(503,'Configure dashboard and Brave credentials')
     result = daily.tick(sys.modules[__name__], scheduled=True)
     if result.get('status') in ('failed','partial'):
         raise HTTPException(503,'Research incomplete. Review the dashboard run status.')
@@ -419,7 +437,7 @@ def home(): return (ROOT/'dashboard.html').read_text(encoding='utf-8')
 def state():
     with db() as c:
         last=c.execute("SELECT value FROM meta WHERE key='daily'").fetchone()
-        return {'campaign':campaigns.summary(sys.modules[__name__],c),'paused':setting('CRON_PAUSED').lower()=='true','schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
+        return {'consent_configured':bool(setting('CONSENT_SECRET')),'groq':autonomy.usage(sys.modules[__name__],c),'background_ai':setting('GROQ_BACKGROUND').lower()=='true','campaign':campaigns.summary(sys.modules[__name__],c),'paused':setting('CRON_PAUSED').lower()=='true','schedule':('' if setting('CRON_PAUSED').lower()=='true' else '08:00') if setting('VERCEL') else (setting('RUN_AT','08:00') if setting('AUTO_RUN').lower()=='true' else ''),
                 'last':json.loads(last['value']) if last else {},
                 'mail_configured':all(setting(k) for k in ('SMTP_USER','SMTP_PASSWORD','IMAP_USER','IMAP_PASSWORD')),
                 'suggestions':{r['lead']:dict(r) for r in c.execute("SELECT * FROM research WHERE address!='' AND address NOT IN (SELECT email FROM suppress)")},
@@ -427,7 +445,15 @@ def state():
 @app.post('/api/leads',dependencies=[Depends(auth)])
 def lead_new(x:LeadIn): return attempt(add_lead,x)
 @app.post('/api/discover',dependencies=[Depends(auth)])
-def research(x:SearchIn): return attempt(discover,x.query,x.count)
+def research(x:SearchIn):
+    results=attempt(discover,x.query,x.count)
+    # Check the returned pages directly without buying extra search requests.
+    for item in results[:12]:
+        with db() as c:
+            lead=dict(get_lead(c,item['id']))
+        if not lead['email'] and lead['stage']=='new':
+            item['qualified']=autonomy.qualify(sys.modules[__name__],lead['id'],lead['source'],lead['source'])
+    return results
 @app.post('/api/intent',dependencies=[Depends(auth)])
 def intent(x:SearchIn): return attempt(find_intent,x.query,x.count)
 @app.post('/api/leads/{i}/verify',dependencies=[Depends(auth)])
@@ -517,6 +543,46 @@ def check_mail():
             reason='The IMAP server did not complete the session. Verify the server address and retry.'
         raise HTTPException(502,f'SMTP passed. IMAP failed during {stage}. {reason}') from None
     return 'SMTP login and read-only inbox access passed. No email sent.'
+
+class ConsentUpdate(BaseModel):
+    email: str
+    name: str=Field('',max_length=180)
+    reference: str=Field(min_length=1,max_length=300)
+    opted_in: bool=Field(strict=True)
+    email_verified: bool=Field(False,strict=True)
+
+
+@app.post('/api/consent')
+def consent_update(x:ConsentUpdate,authorization:str=Header(default='')):
+    token=setting('CONSENT_SECRET')
+    if (not token or token in (setting('DASHBOARD_TOKEN'),setting('CRON_SECRET'))
+        or not secrets.compare_digest(authorization,'Bearer '+token)
+        or (setting('VERCEL') and setting('VERCEL_ENV')!='production')):
+        raise HTTPException(401,'Invalid consent integration credentials')
+    addr=x.email.strip().lower()
+    if not valid_email(addr) or not x.reference.strip():
+        raise HTTPException(400,'Email and consent record reference required')
+    if not x.opted_in:
+        with db() as c:
+            stop_contact(c,addr,'Consent withdrawn '+x.reference)
+        return {'status':'suppressed'}
+    if not x.email_verified:
+        raise HTTPException(400,'Verify ownership before enrolling')
+    with db() as c:
+        if c.execute('SELECT 1 FROM suppress WHERE email=?',(addr,)).fetchone():
+            return {'status':'suppressed'}
+    i,created=attempt(add_lead,LeadIn(kind='b2c',name=x.name.strip() or 'Subscriber',
+        email=addr,source=x.reference,notes='TradeIntel opt-in '+x.reference+' recorded '+now(),
+        verified=True,eligible=True))
+    if not created:
+        with db() as c:
+            lead=get_lead(c,i)
+            if lead['kind']!='b2c' or lead['stage'] not in ('new','contacted'):
+                return {'status':'unchanged'}
+            c.execute("UPDATE leads SET verified=1,eligible=1,notes=? WHERE id=? AND stage IN ('new','contacted')",
+                      ('TradeIntel opt-in '+x.reference+' recorded '+now(),i))
+    return {'status':'enrolled'}
+
 
 class CampaignSettings(BaseModel):
     enabled: bool
