@@ -118,4 +118,24 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual(client.get('/').status_code,200)
         with patch.dict(os.environ,{'DASHBOARD_TOKEN':'test-secret'}):
             self.assertEqual(client.get('/api/state').status_code,401);self.assertEqual(client.get('/api/state',headers={'Authorization':'Bearer test-secret'}).status_code,200)
+    def test_dashboard_session(self):
+        from fastapi.testclient import TestClient
+        headers={'X-TradeIntel-Dashboard':'1'}
+        with patch.dict(os.environ,DASHBOARD_TOKEN='test-secret'):
+            client=TestClient(app.app,base_url='https://testserver')
+            self.assertEqual(client.post('/api/session').status_code,401)
+            response=client.post('/api/session',headers={'Authorization':'Bearer test-secret'})
+            cookie=response.headers['set-cookie']
+            self.assertIn('HttpOnly',cookie)
+            self.assertIn('Secure',cookie)
+            self.assertIn('SameSite=strict',cookie)
+            self.assertNotIn('test-secret',cookie)
+            self.assertEqual(client.get('/api/state').status_code,401)
+            self.assertEqual(client.get('/api/state',headers=headers).status_code,200)
+            with patch.dict(os.environ,DASHBOARD_TOKEN='changed'):
+                self.assertEqual(client.get('/api/state',headers=headers).status_code,401)
+            with patch.object(app.time,'time',return_value=app.time.time()+app.SESSION_SECONDS+1):
+                self.assertEqual(client.get('/api/state',headers=headers).status_code,401)
+            self.assertEqual(client.post('/api/session/logout',headers=headers).status_code,200)
+            self.assertEqual(client.get('/api/state',headers=headers).status_code,401)
 if __name__=='__main__':unittest.main()

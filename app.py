@@ -1,3 +1,4 @@
+import hmac
 import os, re, json, sqlite3, smtplib, ssl, imaplib, email, secrets, threading
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -16,7 +17,7 @@ import daily
 import postgres_store
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -406,7 +407,11 @@ def _cycle(research=True):
     return report
 
 app=FastAPI(lifespan=daily.lifespan,title='TradeIntel Growth AI',docs_url=None,redoc_url=None)
-def auth(authorization: str=Header(default='')):
+DASHBOARD_COOKIE = 'tradeintel_session'
+SESSION_SECONDS = 14 * 24 * 60 * 60
+
+
+def dashboard_token():
     token=setting('DASHBOARD_TOKEN')
     if setting('VERCEL') and setting('VERCEL_ENV') != 'production':
         raise HTTPException(403,'Use the production deployment for CRM access')
@@ -414,7 +419,54 @@ def auth(authorization: str=Header(default='')):
         raise HTTPException(503,'Connect PostgreSQL and redeploy')
     if setting('VERCEL') and not token:
         raise HTTPException(503,'Configure DASHBOARD_TOKEN')
-    if token and not secrets.compare_digest(authorization,'Bearer '+token): raise HTTPException(401,'Invalid dashboard token')
+    return token
+
+
+def session_signature(token, payload):
+    return hmac.digest(token.encode(),('tradeintel-dashboard-v1:'+payload).encode(),'sha256').hex()
+
+
+def valid_session(token, session):
+    expires, separator, signature = session.partition('.')
+    return (bool(separator) and 0 < len(expires) <= 12 and expires.isascii() and expires.isdigit()
+            and re.fullmatch(r'[0-9a-f]{64}',signature) is not None
+            and int(expires)>time.time() and secrets.compare_digest(signature, session_signature(token, expires)))
+
+
+def auth(request:Request,authorization:str=Header(default='')):
+    token=dashboard_token()
+    if not token or secrets.compare_digest(authorization.encode(),('Bearer '+token).encode()):
+        return
+    # Cookie-authenticated requests carry a header set by our same-origin client.
+    # Cross-site forms cannot set it and the app grants no cross-origin access.
+    if (request.headers.get('X-TradeIntel-Dashboard')=='1'
+            and valid_session(token,request.cookies.get(DASHBOARD_COOKIE,''))):
+        return
+    raise HTTPException(401,'Enter your dashboard token to sign in.')
+
+
+@app.post('/api/session')
+def login(request:Request,response:Response,authorization:str=Header(default='')):
+    token=dashboard_token()
+    if token and not secrets.compare_digest(authorization.encode(),('Bearer '+token).encode()):
+        raise HTTPException(401,'Invalid dashboard token')
+    if token:
+        expires=str(int(time.time())+SESSION_SECONDS)
+        response.set_cookie(DASHBOARD_COOKIE,expires+'.'+session_signature(token,expires),
+                            max_age=SESSION_SECONDS,httponly=True,samesite='strict',
+                            secure=request.url.scheme=='https' or bool(setting('VERCEL')))
+    response.headers['Cache-Control']='no-store'
+    return {'signed_in':bool(token)}
+
+
+@app.post('/api/session/logout')
+def logout(request:Request,response:Response):
+    if request.headers.get('X-TradeIntel-Dashboard')!='1':
+        raise HTTPException(403,'Use the dashboard to sign out.')
+    response.delete_cookie(DASHBOARD_COOKIE,httponly=True,samesite='strict',
+                           secure=request.url.scheme=='https' or bool(setting('VERCEL')))
+    response.headers['Cache-Control']='no-store'
+    return {'signed_out':True}
 
 @app.get('/api/cron')
 def cron(authorization: str=Header(default='')):
@@ -590,7 +642,7 @@ class ConsentUpdate(BaseModel):
 def consent_update(x:ConsentUpdate,authorization:str=Header(default='')):
     token=setting('CONSENT_SECRET')
     if (not token or token in (setting('DASHBOARD_TOKEN'),setting('CRON_SECRET'))
-        or not secrets.compare_digest(authorization,'Bearer '+token)
+        or not secrets.compare_digest(authorization.encode(),('Bearer '+token).encode())
         or (setting('VERCEL') and setting('VERCEL_ENV')!='production')):
         raise HTTPException(401,'Invalid consent integration credentials')
     addr=x.email.strip().lower()

@@ -2,7 +2,7 @@
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0b1220;color:#e6edf7}*{box-sizing:border-box}body{margin:0}header{padding:24px max(20px,5vw);border-bottom:1px solid #27354a;background:#101a2a}h1{font-size:26px;margin:0;color:#f0f6ff}h2{font-size:19px}p,small{color:#aab9cb}main{max-width:1400px;margin:auto;padding:24px}section{background:#111c2d;border:1px solid #27354a;border-radius:12px;padding:18px;margin:18px 0}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.stat{padding:16px;background:#14243a;border-radius:10px}.stat strong{display:block;font-size:26px;margin-top:6px;color:#7ce0c0}button,input,select,textarea{font:inherit;border:1px solid #3b5068;border-radius:7px;background:#15263b;color:#e6edf7;padding:9px}button{cursor:pointer;background:#194b56;border-color:#2a6d70}button:hover{background:#236573}button:disabled{opacity:.5;cursor:default}input,textarea{min-width:0}textarea{width:100%;min-height:150px}input[type=checkbox]{width:auto}label{font-size:13px;color:#b7c8db}a{color:#82d6ff}#status{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;border-radius:8px;background:#1b2a40}.lead,.draft,.content{border-top:1px solid #2a3a4f;padding:15px 0;overflow-wrap:anywhere}.lead h3,.draft h3{margin:0 0 6px;font-size:16px}.tag{font-size:12px;background:#273b52;padding:4px 7px;border-radius:6px}.danger{background:#663d43;border-color:#8a4b54}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#d2deed}.hidden{display:none}summary{cursor:pointer}form .row{margin:8px 0}.muted{color:#aab9cb}.wide{flex:1;min-width:200px}.notice{border-left:3px solid #7ce0c0;padding-left:10px}
 :root{--ink:#e9f3fa;--mint:#66e0bf;--line:#30465a}body{background:#09131f;color:var(--ink);font:15px/1.55 system-ui}header,main{max-width:1150px;margin:auto;padding:22px 24px}header{background:none}header h1{letter-spacing:-1px;font-size:30px}section,.draft,.lead{background:#101f30;border:1px solid var(--line);border-radius:14px;padding:20px}button{border-radius:8px;padding:10px 15px;background:#204057;color:white;cursor:pointer}button.primary,#connect{background:var(--mint);color:#082921;font-weight:700}button.danger{background:#903a43}button:focus-visible,input:focus-visible{outline:3px solid #76baff}button:disabled{opacity:.55}nav{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0}nav button[aria-current=true]{background:#dcebf6;color:#112333}#meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:18px 0}.meter{background:#162b41;border-radius:12px;padding:18px}.meter strong{display:block;font-size:30px}.meter progress{width:100%;height:12px;accent-color:var(--mint)}#automation h2{margin:0}#automation input[type=number]{width:85px}#status{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}textarea{width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}[hidden]{display:none!important}#dailyStatus{color:#acc6db}input,select,textarea{max-width:100%}#templates details{margin:10px 0}#next{color:var(--mint)}@media(max-width:560px){header,main,section{padding:14px}.row{flex-wrap:wrap}nav button{flex:1}}
 #health{border-left:3px solid var(--mint);padding:0 14px}#segments table{width:100%;border-collapse:collapse}#segments td,#segments th{padding:10px;text-align:right;border-bottom:1px solid var(--line)}#segments tr>:first-child{text-align:left}#responses{margin-bottom:18px}#automation a{color:var(--mint)}
-</style></head><body><header><h1>TradeIntel Growth AI</h1><a href="/learn" style="color:#76e4bd">Try the free market lesson</a><p>Prospect research · Outreach approval · Customer lifecycle · Revenue intelligence</p><div class="row"><input id="token" type="password" placeholder="Dashboard token"><button id="connect">Connect / refresh</button><span id="mode" class="tag">Not connected</span></div></header><main><div id="status" role="status">Enter your dashboard token to start.</div><nav id="tabs" aria-label="Workspace"></nav>
+</style></head><body><header><h1>TradeIntel Growth AI</h1><a href="/learn" style="color:#76e4bd">Try the free market lesson</a><p>Prospect research · Outreach approval · Customer lifecycle · Revenue intelligence</p><div class="row"><form id="signin" class="row"><input id="token" type="password" aria-label="Dashboard token" autocomplete="current-password" placeholder="Dashboard token"><button id="connect">Sign in</button></form><button id="refresh" hidden>Refresh results</button><button id="logout" hidden>Sign out</button><span id="mode" class="tag">Not connected</span></div></header><main><div id="status" role="status">Enter your dashboard token to start.</div><nav id="tabs" aria-label="Workspace"></nav>
 <section id="automation"><h2 id="runTitle">Daily outreach</h2><p id="next"></p><div id="meters"></div>
 <div class="row"><button class="primary" id="review">View contacts</button><button id="researchNow">Find prospects</button><button id="pause" class="danger" hidden>Pause sending</button></div>
 <p id="delivery"></p><div id="health"></div>
@@ -24,8 +24,35 @@
 <button id="importRows">Import contacts</button></details></section><section><h2>Lead CRM</h2><div class="row"><input id="filter" placeholder="Search leads"><select id="kindfilter"><option value="">All lead types</option><option value="b2b">B2B</option><option value="b2c">B2C</option></select></div><div id="leads"></div></section><section><h2>Messages</h2><p>Pending drafts need manual review. Automatic batches use the templates on Overview. All emails include the website and opt-out instructions.</p><div id="drafts"></div></section><section><h2>Content & public opportunities</h2><p>Review source and community rules. Copy or publish manually; no automated social posting.</p><div id="content"></div></section></main><script>
 const $=id=>document.getElementById(id);let S={leads:[],drafts:[],content:[]};let busy=false;
 function el(t,txt,cls){let n=document.createElement(t);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n}function row(...ns){let r=el('div',undefined,'row');r.append(...ns);return r}function btn(label,fn,cls){let b=el('button',label,cls);b.type='button';b.onclick=fn;return b}function field(v,placeholder,type='text'){let n=el('input');n.type=type;n.value=v??'';n.placeholder=placeholder;return n}function check(v,label){let n=field('','','checkbox');n.checked=!!v;let l=el('label');l.append(n,document.createTextNode(' '+label));return [n,l]}function link(url){if(!/^https?:\/\//i.test(url))return el('small',url);let a=el('a','Source ↗');a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}function select(opts){let n=el('select');for(let x of opts){let o=el('option',x);o.value=x;n.append(o)}return n}
-async function api(path,data){let headers={'Authorization':'Bearer '+$('token').value};let opts={headers};if(data!==undefined){opts.method='POST';opts.body=JSON.stringify(data);headers['Content-Type']='application/json'}let r=await fetch('/api/'+path,opts);let x=await r.json();if(!r.ok)throw Error(typeof x.detail==='string'?x.detail:JSON.stringify(x.detail));return x}
-async function refresh(){S=await api('state');render()}
+async function api(path,data,token){
+ let headers={'X-TradeIntel-Dashboard':'1'};
+ if(token!==undefined)headers.Authorization='Bearer '+token;
+ let opts={headers,cache:'no-store',credentials:'same-origin'};if(data!==undefined){opts.method='POST';opts.body=JSON.stringify(data);headers['Content-Type']='application/json'}let r=await fetch('/api/'+path,opts);let x=await r.json();if(!r.ok){
+   if(r.status===401&&path!=='session')setConnected(false);
+   throw Error(typeof x.detail==='string'?x.detail:JSON.stringify(x.detail));
+ }
+ return x
+}
+let connected=false;
+function setConnected(value){
+ connected=value;
+ $('signin').hidden=value;
+ $('refresh').hidden=!value;
+ $('logout').hidden=!value;
+ $('tabs').hidden=!value;
+ if(!value){
+  S={leads:[],drafts:[],content:[]};
+  for(const panel of panels)panel.hidden=true;
+  $('mode').textContent='Not connected';
+ }
+}
+async function refresh(){
+ const wasConnected=connected;
+ S=await api('state');
+ setConnected(true);
+ render();
+ if(!wasConnected)show('Overview');
+}
 async function action(path,data={}){if(busy)return;busy=true;$('status').textContent='Running '+path+' ...';try{let x=await api(path,data);await refresh();if(path.includes('/draft/')){show('Messages');$('tabs').scrollIntoView()}$('status').textContent=path.includes('/draft/')?'Draft saved. Review it in Messages.':typeof x==='string'?x:x.status?'Run '+x.status+' / '+(x.errors||[]).join(' / '):x.added!==undefined?'Imported '+x.added+'. Skipped rows '+(x.skipped_rows.join(', ')||'none'):Array.isArray(x)?'Processed '+x.length+' results. Refresh Contacts to review.':'Saved.'}catch(e){$('status').textContent='Error: '+e.message;try{await refresh()}catch(_){}}finally{busy=false}}
 function render(){renderCampaign();
 let status=document.getElementById('dailyStatus')||el('p');status.id='dailyStatus';
@@ -36,7 +63,28 @@ function renderLeads(){let div=$('leads');div.replaceChildren();let f=$('filter'
 let hint=S.suggestions[l.id];
 if(hint&&!l.email)box.append(row(el('span','Unverified public address ? '+hint.address),link(hint.url),el('small','Check the source and replace the notes with permission evidence before saving.')));
 let [v,vl]=check(l.verified,'Verified'),[e,ee]=check(l.eligible,'Eligible / opt-in reviewed');box.append(row(link(l.source),el('span',l.email||'No verified contact','tag')),row(addr,notes,vl,ee,btn('Save verification',()=>action('leads/'+l.id+'/verify',{email:addr.value,notes:notes.value,verified:v.checked,eligible:e.checked}))));if(S.campaign.config.enabled&&l.verified&&l.eligible)box.append(el('small','Eligible contacts are evaluated each batch. Creating a manual draft holds this contact for review.'));let purpose=select(l.kind==='b2b'?['initial','followup']:['onboarding','checkout','upgrade']);let st=select(['replied','declined','unsubscribed','demo','closed','customer']);box.append(row(purpose,btn('Prepare draft',()=>action('leads/'+l.id+'/draft/'+purpose.value)),st,btn('Update stage',()=>{if(confirm('Change stage and cancel pending outreach?'))action('leads/'+l.id+'/stage',{stage:st.value})})));let event=select(['registered','checkout_abandoned','gold_purchased','gold_expiring','subscription_purchased','demo_booked','partner_closed','refund']);let amount=field('0','Amount (₹)','number');amount.min='0';amount.step='0.01';let ext=field('','Unique event / transaction ID');box.append(row(event,amount,ext,btn('Record event',()=>action('leads/'+l.id+'/event',{event:event.value,amount_paise:Math.round(Number(amount.value)*100),external_id:ext.value}))));div.append(box)}}
-$('connect').onclick=async()=>{try{await refresh();$('status').textContent='Workspace loaded'}catch(e){$('status').textContent=e.message}};$('cycle').onclick=()=>action('cycle');$('sync').before(btn('Test mailbox',()=>action('mail/check')));$('sync').onclick=()=>action('sync');$('discover').onclick=()=>action('discover',{query:$('query').value,count:10});$('intent').onclick=()=>action('intent',{query:$('intentquery').value,count:5});$('createcontent').onclick=()=>action('content',{topic:$('topic').value});$('filter').oninput=renderLeads;$('kindfilter').onchange=renderLeads;$('addform').onsubmit=e=>{e.preventDefault();action('leads',{kind:$('kind').value,name:$('name').value,email:$('email').value,source:$('source').value,notes:$('notes').value,verified:$('verified').checked,eligible:$('eligible').checked})};const panels=[...document.querySelectorAll('main>section')];
+$('signin').onsubmit=async e=>{
+ e.preventDefault();
+ $('connect').disabled=true;
+ try{
+  await api('session',{},$('token').value.trim());
+  $('token').value='';
+  await refresh();
+  $('status').textContent='Signed in on this browser';
+ }catch(e){$('status').textContent=e.message}
+ finally{$('connect').disabled=false}
+};
+$('refresh').onclick=async()=>{
+ try{await refresh();$('status').textContent='Results refreshed'}catch(e){$('status').textContent=e.message}
+};
+$('logout').onclick=async()=>{
+ try{
+  await api('session/logout',{});
+  setConnected(false);
+  location.reload();
+ }catch(e){$('status').textContent=e.message}
+};
+$('cycle').onclick=()=>action('cycle');$('sync').before(btn('Test mailbox',()=>action('mail/check')));$('sync').onclick=()=>action('sync');$('discover').onclick=()=>action('discover',{query:$('query').value,count:10});$('intent').onclick=()=>action('intent',{query:$('intentquery').value,count:5});$('createcontent').onclick=()=>action('content',{topic:$('topic').value});$('filter').oninput=renderLeads;$('kindfilter').onchange=renderLeads;$('addform').onsubmit=e=>{e.preventDefault();action('leads',{kind:$('kind').value,name:$('name').value,email:$('email').value,source:$('source').value,notes:$('notes').value,verified:$('verified').checked,eligible:$('eligible').checked})};const panels=[...document.querySelectorAll('main>section')];
 const pages={Overview:[0,1],Contacts:[5,4,3],Messages:[6],Research:[2,7]};
 function show(name){
   pages[name].forEach(i=>document.querySelector("main").append(panels[i]));
@@ -100,4 +148,5 @@ function renderCampaign(){
  $('templates').replaceChildren();
  for(const [name,t] of Object.entries(templates)){let d=el('details');d.append(el('summary',name+' / '+t.subject),el('pre',t.body));$('templates').append(d)}
 }
-show('Overview');$('connect').click();</script></body></html>
+setConnected(false);
+refresh().then(()=>$('status').textContent='Workspace loaded').catch(e=>$('status').textContent=e.message);</script></body></html>
