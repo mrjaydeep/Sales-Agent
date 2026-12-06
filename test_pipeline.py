@@ -212,3 +212,17 @@ class PipelineTests(unittest.TestCase):
         result=a.campaigns.dispatch(a,research=False)
         self.assertEqual((result['held'],result['sent']),(1,1))
         self.assertEqual(str(self.smtp.send_message.call_args.args[0]['To']),'b2b2@fixture.local')
+
+    def test_new_partnership_page_reopens_existing_company(self):
+        source='https://school.in/'
+        partner=source+'partnerships'
+        i=a.add_lead(a.LeadIn(name='School',source=source))[0]
+        with patch.object(a.autonomy,'document',return_value=('Stock market workshops',[])):
+            self.assertEqual(a.pipeline.scan(a)['qualified'],0)
+            with patch.object(a,'search',return_value=[dict(url=partner,title='Partner with us')]):
+                self.assertEqual(a.pipeline.discover(a),0)
+            self.assertEqual(a.state()['campaign']['progress']['b2b']['ready'],0)
+            with patch.object(a.autonomy,'page',return_value='Partner with us partners@school.in'):
+                self.assertEqual(a.pipeline.scan(a)['qualified'],1)
+        self.assertEqual(len(a.state()['leads']),1)
+        self.assertEqual(a.state()['pipeline']['fit'][i]['invitation'],partner)

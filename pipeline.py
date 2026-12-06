@@ -61,7 +61,11 @@ def next_query(a,hourly=False):
     group=names[index]
     phrase=campaigns.PITCH[group][0]
     city=CITIES[(slot+cycle)%len(CITIES)]
-    focus=[TERMS[(slot+cycle//3)%len(TERMS)],'partner with us contact email','collaborations business enquiries'][(cycle+ROTATION[:slot].count(index))%3]
+    # Search nationally for scarce invitations. Keep a local exploration slot.
+    if n%4!=3:
+        invitations=TERMS+['"partner with us" email','"collaborate with us" email','"for partnerships"']
+        return group,phrase+' '+invitations[(slot+cycle)%len(invitations)]+' India'
+    focus='partnership contact email'
     return group,' '.join(dict.fromkeys([phrase,focus,city,'India']))
 
 
@@ -71,14 +75,24 @@ def discover(a,hourly=False):
         return 0
     group,q=query
     with a.db() as c:
-        known={a.daily.domain(r['source']) for r in c.execute("SELECT source FROM leads WHERE kind='b2b'")}
+        known={a.daily.domain(r['source']):r['id'] for r in c.execute("SELECT id,source FROM leads WHERE kind='b2b'")}
     added=0
     for item in a.search(q,12):
         url=item.get('url','')
         if not qualification.source_allowed(url) or len(url)>1000:
             continue
         host=a.daily.domain(url)
-        if host in known or any(host==x or host.endswith('.'+x) for x in SKIP):
+        if host in known:
+            # Deduplicate businesses without discarding a newly found invitation page.
+            if url.startswith('https://') and re.search('partner|collaborat|alliance',url+' '+item.get('title',''),re.I):
+                with a.db() as c:
+                    key='fit:'+str(known[host])
+                    profile=campaigns.read(c,key,{})
+                    hints=profile.get('hints',[])
+                    if url not in hints+profile.get('pages',[]) and len(hints)<3:
+                        campaigns.write(c,key,dict(profile,hints=hints+[url],revisit=True))
+            continue
+        if any(host==x or host.endswith('.'+x) for x in SKIP):
             continue
         name=re.sub('<[^>]*>','',item.get('title','')).strip()[:180]
         if not name:
@@ -91,7 +105,7 @@ def discover(a,hourly=False):
             i,new=a.add_lead(a.LeadIn(name=name,source=url,notes=notes))
         except (ValueError,a.sqlite3.IntegrityError):
             continue
-        known.add(host)
+        known[host]=i
         if new:
             with a.db() as c:
                 campaigns.write(c,'segment:'+str(i),group)
@@ -118,11 +132,11 @@ def examine(a,row):
     root='https://'+urlsplit(source).netloc+'/'
     url=source if source.startswith('https://') else root
     pages={}
-    links=[]
+    with a.db() as c:
+        previous=campaigns.read(c,'fit:'+str(row['id']),{})
+    links=list(previous.get('hints',[]))
     errors=(OSError,ValueError,a.autonomy.urllib3.exceptions.HTTPError)
     for target in dict.fromkeys([url,root]):
-        if target==root and pages and len(links)>=2:
-            break
         a.daily.check_budget()
         try:
             text,more=a.autonomy.document(target)
@@ -177,7 +191,8 @@ def examine(a,row):
             fit.update(source=url,checked_site=bool(pages))
             if not pages:
                 fit['verdict']='Site unavailable'
-        campaigns.write(c,key,dict(fit,**observation))
+        hints=existing.get('hints',[])
+        campaigns.write(c,key,{**fit,**observation,'hints':hints,'revisit':hints!=previous.get('hints',[])})
         if address and c.execute('SELECT 1 FROM suppress WHERE email=?',(address,)).fetchone():
             address=found=''
         c.execute("""INSERT INTO research VALUES(?,?,?,?) ON CONFLICT(lead) DO UPDATE SET
@@ -202,9 +217,9 @@ def inspect_sites(a,limit=4,progress=None):
             continue
         fit=a.json.loads(row['value'] or '{}')
         due=retry if fit.get('reason')=='Website unavailable' else cutoff
-        if fit.get('checked','')>=due:
+        if not fit.get('revisit') and fit.get('checked','')>=due:
             continue
-        priority=(fit.get('verdict')=='Likely fit',bool(re.search('partner|collaborat',row['source'],re.I)),not fit.get('checked'))
+        priority=(bool(fit.get('revisit')),fit.get('verdict')=='Likely fit',bool(re.search('partner|collaborat',row['source'],re.I)),not fit.get('checked'))
         todo.append((priority,row))
     count=0
     for _,row in sorted(todo,key=lambda x:x[0],reverse=True)[:limit]:
@@ -226,7 +241,8 @@ def scan(a,seconds=95,limit=12):
     finally:
         a.daily.deadline.reset(token)
     with a.db() as c:
-        campaigns.write(c,'last_scan',result)
+        if result['checked']:
+            campaigns.write(c,'last_scan',result)
     return result
 
 
