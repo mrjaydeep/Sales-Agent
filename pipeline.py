@@ -61,12 +61,9 @@ def next_query(a,hourly=False):
     group=names[index]
     phrase=campaigns.PITCH[group][0]
     city=CITIES[(slot+cycle)%len(CITIES)]
-    # Search nationally for scarce invitations. Keep a local exploration slot.
-    if n%4!=3:
-        invitations=['"partnerships & collaborations"','"for partnerships" contact','"partnership contact"']+TERMS+['"partner with us" email','"collaborate with us" email','"for partnerships"']
-        return group,phrase+' '+invitations[(slot+cycle)%len(invitations)]+' India'
-    focus='partnership contact email'
-    return group,' '.join(dict.fromkeys([phrase,focus,city,'India']))
+    # Alternate national and local business searches without requiring any offer.
+    focus=['contact us','business enquiries','official website','contact email'][(slot+cycle)%4]
+    return group,' '.join(dict.fromkeys([phrase,focus]+([city] if n%2 else [])+['India']))
 
 
 def discover(a,hourly=False):
@@ -90,7 +87,7 @@ def collect(a,group,items):
         host=a.daily.domain(url)
         if host in known:
             # Deduplicate businesses without discarding a newly found invitation page.
-            if url.startswith('https://') and re.search('partner|collaborat|alliance',url+' '+item.get('title',''),re.I):
+            if url.startswith('https://') and re.search('contact|enquir|reach-us|partner|collaborat|alliance',url+' '+item.get('title',''),re.I):
                 with a.db() as c:
                     key='fit:'+str(known[host])
                     profile=campaigns.read(c,key,{})
@@ -108,7 +105,7 @@ def collect(a,group,items):
         if fit['verdict']!='Likely fit':
             # Contact pages often omit course information. Check the official
             # homepage before rejecting a page that invites partnerships.
-            if not re.search(r'\b(?:partner with us|partnerships?|collaborations?)\b',name+' '+notes,re.I):
+            if not re.search(r'\b(?:contact|enquiries|partner with us|partnerships?|collaborations?)\b',name+' '+notes+' '+url,re.I):
                 continue
             fit['verdict']='Check official website'
         try:
@@ -155,7 +152,7 @@ def examine(a,row):
             links.extend(more)
         except errors:
             continue
-    targets=sorted(dict.fromkeys(links),key=lambda x:0 if re.search('partner|collaborat|alliance',x,re.I) else 1)
+    targets=sorted(dict.fromkeys(links),key=lambda x:0 if re.search('contact|enquir|reach-us',x,re.I) else 1)
     for target in targets[:3]:
         if target in pages or a.daily.domain(target)!=host or not qualification.source_allowed(target):
             continue
@@ -169,27 +166,31 @@ def examine(a,row):
     combined='\n'.join(pages.values())
     fit=qualification.assess(combined,url)
     signals=[label for label,pattern in SIGNALS if re.search(pattern,combined,re.I)]
-    observation=dict(parser_version=2,checked=a.now(),pages=list(pages),signals=signals)
+    observation=dict(parser_version=3,checked=a.now(),pages=list(pages),signals=signals)
     address=found=''
     matched=False
     blocked=a.autonomy.BLOCK.search(combined)
+    candidates=[]
     for target,text in pages.items():
         if blocked:
             break
         if not address:
             address,found=a.daily.candidate(host,[dict(url=target,description=text)])
-        if a.autonomy.invitation(a,host,text,combined,target):
-            evidence=max(pages,key=lambda u:qualification.assess(pages[u],u)['score'])
-            matched=a.autonomy.qualify(a,row['id'],source,target,text=text,
-                                         audience_text=combined,audience_url=evidence)
-            if matched:
-                break
-    if matched: reason='Published partnership invitation'
+        candidate=a.autonomy.business_contact(a,host,text,combined,target)
+        if candidate:
+            candidates.append((candidate,target))
+    if candidates:
+        candidate,target=min(candidates)
+        evidence=max(pages,key=lambda u:qualification.assess(pages[u],u)['score'])
+        matched=a.autonomy.qualify(a,row['id'],source,target,text=pages[target],
+                                  audience_text=combined,audience_url=evidence)
+    if matched: reason='Published business mailbox'
+    elif candidates: reason='Existing business, suppressed address or contact already handled'
     elif blocked: reason='Outreach restriction found'
     elif not pages: reason='Website unavailable'
     elif fit['verdict']!='Likely fit': reason='Audience fit unconfirmed'
-    elif address: reason='Public mailbox without verified invitation'
-    else: reason='No eligible partnership mailbox found'
+    elif address: reason='Mailbox unsuitable for sales outreach'
+    else: reason='No suitable public business mailbox found'
     observation['reason']=reason
     with a.db() as c:
         i=row['id']
@@ -227,7 +228,7 @@ def inspect_sites(a,limit=4,progress=None):
             continue
         fit=a.json.loads(row['value'] or '{}')
         due=retry if fit.get('reason')=='Website unavailable' else cutoff
-        retry_label=fit.get('parser_version',1)<2 and fit.get('reason')=='Public mailbox without verified invitation'
+        retry_label=fit.get('parser_version',1)<3 and fit.get('verdict')=='Likely fit'
         if not retry_label and not fit.get('revisit') and fit.get('checked','')>=due:
             continue
         priority=(bool(fit.get('revisit')),fit.get('verdict') in ('Likely fit','Check official website'),bool(re.search('partner|collaborat',row['source'],re.I)),not fit.get('checked'))
@@ -315,7 +316,7 @@ def insights(a,c):
         groups[name]['signups']=campaigns.read(c,'signups:'+channel,0)
     fit_by_lead={}
     attention=[]
-    for r in c.execute('SELECT id,name,kind,stage,source,notes,eligible,verified FROM leads'):
+    for r in c.execute('SELECT id,name,email,kind,stage,source,notes,eligible,verified FROM leads'):
         i=r['id']
         name=segments.get(i,'Consumers' if r['kind']=='b2c' else 'Other businesses')
         g=groups.setdefault(name,empty())
@@ -328,10 +329,10 @@ def insights(a,c):
         g['customers']+=int(r['stage']=='customer')
         if r['kind']=='b2b':
             profile=profiles.get(i) or qualification.assess(r['name']+' '+r['notes'],r['source'])
-            permission='Contact verified' if r['eligible'] and r['verified'] else 'No verified invitation'
+            permission='Contact verified' if r['eligible'] and r['verified'] else 'No eligible business mailbox'
             fit_by_lead[i]=dict(profile,permission=permission,segment=name,ready=i in ready)
         if r['stage']=='replied':
-            attention.append(r['name'])
+            attention.append(dict(name=r['name'],email=r['email'],segment=name,id=i))
     return dict(days=digest(a,c),groups=groups,fit=fit_by_lead,replies=attention,search=budget(a,c),
                 afternoon=campaigns.read(c,'afternoon_result',{}),scan=campaigns.read(c,'last_scan',{}),scheduled=campaigns.read(c,'scheduled_result',{}),
                 heartbeat=campaigns.read(c,'worker_seen',None))

@@ -419,7 +419,7 @@ def _cycle(research=True):
     made=[]
     for l in leads:
         # Keep automatically enrolled contacts available to the delivery worker.
-        if l['notes'].startswith(('Public partnership invitation checked ','TradeIntel opt-in ')):
+        if l['notes'].startswith(('Published business mailbox checked ','Public partnership invitation checked ','TradeIntel opt-in ')):
             continue
         daily.check_budget()
         if l['kind']=='b2b': purposes=['initial'] if l['stage']=='new' else ['followup']

@@ -106,7 +106,7 @@ def page(url):
     return document(url)[0]
 
 
-BLOCK = re.compile(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|not accepting|not (?:open to|interested in) (?:partnerships|collaborations)',re.I)
+BLOCK = re.compile(r'no (?:unsolicited|sales|solicitations|partnerships|promotional)|do not (?:contact|email|solicit)|no (?:cold|marketing|commercial|vendor) (?:emails?|calls?|outreach|messages?|offers?|proposals)|do not send (?:sales|marketing|promotional|unsolicited)|not accepting|not (?:open to|interested in) (?:partnerships|collaborations)',re.I)
 
 
 def labelled_address(value,host):
@@ -155,6 +155,32 @@ def invitation(a,host,text,audience_text='',source=None):
     return None
 
 
+BUSINESS_ROLES=('partnerships','partners','collaborations','collaboration','business',
+                'biz','alliances','sales','contact','hello','enquiries','enquiry','info','office')
+RESTRICTED=re.compile(r'\b(?:privacy|grievances?|complaints?|unsubscribe|careers?|hiring|recruitment|refunds?|technical support|admissions only|support only|students only|no pitches)\b',re.I)
+
+
+def business_contact(a,host,text,audience_text,source):
+    """Rank published business mailboxes. Publication does not imply consent."""
+    combined=text+'\n'+audience_text
+    if BLOCK.search(combined) or qualification.assess(combined,source)['verdict']!='Likely fit':
+        return None
+    invited=invitation(a,host,text,audience_text,source)
+    options=[]
+    for raw in text.splitlines():
+        line=' '.join(raw.split())
+        if not line or RESTRICTED.search(line):
+            continue
+        for addr in re.findall(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}\b",line.lower()):
+            role,domain=addr.split('@')
+            if domain!=host or role not in BUSINESS_ROLES or not a.valid_email(addr):
+                continue
+            explicit=bool(invited and invited[0]==addr)
+            rank=-1 if explicit else BUSINESS_ROLES.index(role)
+            options.append((rank,addr,explicit))
+    return min(options) if options else None
+
+
 def qualify(a,i,source,url,text=None,audience_text='',audience_url=''):
     host=a.daily.domain(source)
     if not host or host!=a.daily.domain(url) or not qualification.source_allowed(url):
@@ -163,13 +189,14 @@ def qualify(a,i,source,url,text=None,audience_text='',audience_url=''):
         if audience_text and (not audience_url or a.daily.domain(audience_url)!=host or not qualification.source_allowed(audience_url)):
             return False
         page_text=page(url) if text is None else text
-        evidence=invitation(a,host,page_text,audience_text,url)
+        evidence=business_contact(a,host,page_text,audience_text,url)
     except (OSError,ValueError,urllib3.exceptions.HTTPError):
         return False
     if not evidence:
         return False
-    addr,line=evidence
-    notes='Public partnership invitation checked '+a.now()+' on '+url+' | '+line
+    _,addr,explicit=evidence
+    notes='Published business mailbox checked '+a.now()+' on '+url+' | '+addr
+    notes+=' | Partnership invitation' if explicit else ' | Business introduction, no prior invitation assumed'
     if audience_url and audience_url!=url:
         notes+=' | Learning offer: '+audience_url
     with a.db() as c:
@@ -186,5 +213,5 @@ def qualify(a,i,source,url,text=None,audience_text='',audience_url=''):
             (addr,notes,a.score_lead(lead['name'],notes,'b2b',True,True),i)).rowcount)
         if updated:
             fit=qualification.assess(page_text+'\n'+audience_text,url)
-            campaigns.write(c,'fit:'+str(i),dict(fit,source=audience_url or url,invitation=url,checked_site=True))
+            campaigns.write(c,'fit:'+str(i),dict(fit,source=audience_url or url,contact_page=url,invitation=url if explicit else None,checked_site=True))
         return updated

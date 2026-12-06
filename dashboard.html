@@ -8,7 +8,7 @@
 <p id="delivery"></p><div id="health"></div>
 <h3>Bring learners to TradeIntel</h3><p>Share the free market breadth lesson. Visitors can try it, explore the platform and confirm email signup.</p>
 <div class="row"><a href="/learn" target="_blank" rel="noopener">Preview lesson</a><button id="copyLesson">Copy signup link</button></div>
-<h3>Conversations to pick up</h3><div id="responses"></div>
+<h3>Sales handoff</h3><div id="responses"></div>
 <details open><summary>Email campaigns by audience</summary><p>Distinct contacts across all time. Verified includes previously eligible contacts. Ready counts messages due before caps and mailbox checks. Reply rate counts recorded replies from emailed contacts. Recognized automated responses and delivery notices pause follow-ups. Search Contacts for mail_hold to see them. Lesson signups count confirmed subscriptions through each audience link. Demos and customers depend on recorded events.</p><div style="overflow-x:auto" id="segments"></div></details><p id="autonomy"></p>
 <details id="settings"><summary>Set daily limits and enable automatic sending</summary>
 <p>Only verified, eligible contacts with evidence qualify. Consumers must have opted in. Each batch checks inbox replies first. Existing manual drafts stay in Messages. Limits include manual sends and uncertain deliveries.</p>
@@ -139,8 +139,12 @@ function renderPipeline(){
  }
  if(!groups.Consumers?.leads)health.append(el('p','No consumer subscribers yet. The partner emails include the free lesson. Learners can subscribe there by confirming their email.'));
  const list=$('responses');list.replaceChildren();
- if(!replies.length)list.append(el('p','No contacts currently marked as replied.'));
- for(const name of replies)list.append(btn(name,()=>{$('filter').value=name;$('kindfilter').value='';renderLeads();show('Contacts')}));
+ if(!replies.length)list.append(el('p','No replies waiting for the sales team.'));
+ if(replies.length)list.append(el('p','Outreach has stopped for these contacts. Check the conversation in Titan for interest, call details or opt-outs. A reply does not necessarily mean a meeting.'));
+ for(const contact of replies){
+   const open=btn('Open contact',()=>{$('filter').value=contact.email;$('kindfilter').value='';renderLeads();show('Contacts')});
+   list.append(row(el('strong',contact.name),el('span',contact.segment+' / '+contact.email),open));
+ }
  const table=el('table'),head=el('tr');
  for(const title of ['Audience','Leads','Verified','Ready','Emailed','Replied','Reply rate','Lesson signups','Demos','Customers'])head.append(el('th',title));
  table.append(head);
@@ -182,7 +186,7 @@ function renderCampaign(){
  brief.append(grid,el('p','Sent means accepted by the mailbox server. Replies count first recorded responses. Wins require recorded subscriptions or partner agreements. Unreported purchases are invisible here.'));
  const ready=progress.b2b.ready+progress.b2c.ready;
  const g=S.groq;
- $('autonomy').textContent='Audience fit and sending eligibility are scored separately. A relevant business can stay in Contacts while the agent looks for a published invitation. Consumer consent API '+(S.consent_configured?'key configured':'not configured')+'. Groq requests reserved today '+g.day.used+'/'+g.day.limit+', this month '+g.month.used+'/'+g.month.limit+'. Background Groq '+(S.background_ai?'on':'off')+'.';
+ $('autonomy').textContent='Audience fit and sending eligibility are scored separately. Relevant businesses can receive a call introduction through a published business mailbox. No partnership invitation is required. Consumer consent API '+(S.consent_configured?'key configured':'not configured')+'. Groq requests reserved today '+g.day.used+'/'+g.day.limit+', this month '+g.month.used+'/'+g.month.limit+'. Background Groq '+(S.background_ai?'on':'off')+'.';
  $('next').textContent=!config.enabled||S.paused||!S.live_send?'Automatic delivery is inactive.':ready?ready+' eligible for a scheduled batch. No approval needed. The agent checks inbox replies, sending hours and daily limits first.':'No eligible messages right now. Scheduled research continues. No routine approval needed.';
  $('delivery').textContent=last.started?'Last delivery batch '+new Date(last.started).toLocaleString()+' / '+last.status+' / '+last.sent+' sent '+(last.reason||''):'No delivery batch recorded. Check the GitHub Actions schedule after authorization.';
  $('templates').replaceChildren(el('p','The opening example can change when a website mentions one of these activities.'));

@@ -16,14 +16,14 @@ COPY = {
         "market data through a dashboard and an AI learning assistant. For example, "
         "students can ask why an index rose even when most stocks fell, then explore "
         "market breadth on the dashboard.\n\n" + PARTNER_OFFER +
-        "\n\nWould you like the commission details and a short demo you can share with your students?"
+        "\n\nCould we show you the platform on a 10-minute call? Please reply with a convenient time and the best number to reach you."
     ),
     'followup': (
-        'Would you like the student referral terms?',
+        'A quick call about TradeIntel AI?',
         "Hello,\n\nI'm following up once about TradeIntel AI. Your students can use our "
         "AI assistant to revisit a lesson, ask follow-up questions and work through "
         "market examples at their own pace.\n\n" + PARTNER_OFFER +
-        "\n\nShould I send the partner terms and a sample lesson? If this isn't relevant, I'll leave it here."
+        "\n\nWould a 10-minute call with our team be useful? If this isn't relevant, I'll leave it here."
     ),
     'welcome': (
         'Learn to read the Indian market, one question at a time',
@@ -101,18 +101,18 @@ def template(purpose,segment=None,signals=()):
         _,subject,example,ask=PITCH[segment]
         link=LESSON+'?via='+segment.lower().replace(' ','-')
         if purpose=='followup':
-            subject='One question about the market breadth lesson'
+            subject='Would a short TradeIntel AI demo be useful?'
             body=("Hello,\n\nWould an interactive market exercise be useful for your audience? "
-                  "I can walk you through it and share our optional student referral commission terms. "
+                  "Could our team give you a 10-minute demo? Reply with a time and number that work for you. "
                   "If this is outside your plans, I will leave it here.")
         else:
             angle=next((ANGLES[k] for k in signals if k in ANGLES),example)
-            body=("Hello,\n\nI'm Jaydeep from TradeIntel AI. "+angle+
+            body=("Hello,\n\nI'm Jaydeep from TradeIntel AI. We help learners understand Indian markets with an interactive dashboard and AI tutor. "+angle+
                   "\n\nTry the free interactive lesson or share it with learners\n"+link+
                   "\n\nOur optional partner program pays a commission for each student referral "
                   "that qualifies under the program terms.\n\n"+
-                  (ask if segment in ('Mutual fund distributors','Fintech and small brokers')
-                   else "Would you like the partner terms and a short walkthrough?"))
+                  "Could our team show you the platform on a 10-minute call? "
+                  "Please reply with a convenient time and number, or point me to the right person.")
         return subject,body+SIGNATURE
     subject, body = COPY[purpose]
     return subject, body + SIGNATURE

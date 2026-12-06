@@ -2,7 +2,7 @@
 
 ## What runs automatically
 
-The production research schedule requests a run at 08:00 India time. It rotates across 12 audiences and 15 locations, searches for partnership invitations, checks relevant contact pages and finds public questions. After a rotation, a segment with recorded demos or customers can receive an extra search. The dashboard reports recorded outcomes by discovery segment. These are associations, not proof that an email caused a sale.
+Morning research rotates across eight audiences, looking for relevant businesses and their official contact pages.
 
 When the campaign is authorized, the morning job can process one bounded delivery batch if time remains. GitHub Actions requests additional batches at minutes 11, 31 and 51 from 03 through 13 UTC. These schedules can be delayed. The dashboard reports the last actual worker request separately from morning research. A batch searches at most once per India clock hour, inspects existing websites, checks replies before sending and rechecks eligibility and limits for each message. An idle worker checks inbox headers about hourly. Demo bookings stop acquisition follow-ups.
 
@@ -21,7 +21,7 @@ Daily limits are ceilings, not promises. Previously approved manual records stay
 
 ## Automatic qualification and cost controls
 
-Daily research checks relevant public HTTPS pages. A business qualifies only when the page contains market education context, an explicit partnership invitation and a matching role mailbox on the same domain. The CRM saves the source, wording and time. Generic contacts, uncertain matches, suppressed addresses and already represented domains are skipped. These rules cannot establish legal permission or guarantee mailbox deliverability. Review your campaign policy before enabling automatic delivery. A manual prospect search also checks up to 12 returned pages. No extra paid search mode is enabled by this change.
+A partnership invitation is optional for B2B. The agent checks audience fit, first-party business mailboxes, outreach restrictions, duplicates and suppression before a call introduction. Consumer opt-in remains required.
 
 Qualification and automatic email delivery use zero model calls. Scheduled research uses offline briefs by default. Manual AI requests have shared limits of 2 per India calendar day and 40 per month per database. Set GROQ_DAILY_LIMIT or GROQ_MONTHLY_LIMIT to zero to block all Groq calls. Each attempt reserves capacity before the request, including failures. Prompts are limited to 3,200 UTF-8 bytes and completions to 600 tokens. These are usage limits, not a currency guarantee. Other applications using the same key have separate usage. GROQ_BACKGROUND=true allows research to share the same allowance. The dashboard shows remaining usage information.
 
@@ -46,6 +46,6 @@ Suppression takes priority over subsequent enrollment. Registration, purchases a
 
 Research scores audience fit separately from permission to send. A market or investing topic adds 40 points. A learning audience or programme adds 30. A direct education or investment club match adds 20. Evidence of an active offering adds 10. A likely fit needs both market and audience evidence, or a direct match such as a trading academy or investment club. The score describes observed relevance. It is not a probability of conversion.
 
-Discovery filters weak results and excludes social profiles, common directories and downloadable documents. The agent checks organisation pages for stronger evidence. An eligible business has a published partnership invitation and a same-domain business mailbox. The learning offer and invitation can be on separate pages of the same site. Eligible leads are still subject to opt-outs, duplicates, delivery limits and campaign authorization. Consumers enter through verified opt-in. The Contacts view shows the fit, supporting signals and contact status. Historical records remain visible.
+Discovery checks official pages for relevant offerings and published business contacts. Replies stop follow-ups and appear in Sales handoff.
 
 This uses Brave and public website checks within the existing budget. It requires no additional provider key or routine Groq use.

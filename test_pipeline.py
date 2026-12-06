@@ -104,7 +104,7 @@ class PipelineTests(unittest.TestCase):
         lead=state['leads'][0]
         fit=state['pipeline']['fit'][lead['id']]
         self.assertEqual(fit['verdict'],'Likely fit')
-        self.assertEqual(fit['permission'],'No verified invitation')
+        self.assertEqual(fit['permission'],'No eligible business mailbox')
         self.assertFalse(lead['eligible'])
 
     def test_enrichment_links_two_official_pages(self):
@@ -257,3 +257,29 @@ class PipelineTests(unittest.TestCase):
         a.record_event(i,a.EventIn(event='refund',external_id='refund',amount_paise=10000))
         today=a.state()['pipeline']['days'][0]
         self.assertEqual((today['wins'],today['revenue']),(1,40000))
+
+    def test_cold_business_to_sales_handoff(self):
+        self.enable()
+        source='https://academy.in/'
+        group='Market educators'
+        a.pipeline.collect(a,group,[dict(title='Stock market courses',url=source)])
+        with patch.object(a.autonomy,'document',return_value=('Our stock market courses. Contact info@academy.in',[])):
+            self.assertEqual(a.pipeline.scan(a)['qualified'],1)
+        state=a.state()
+        i=state['leads'][0]['id']
+        self.assertIsNone(state['pipeline']['fit'][i]['invitation'])
+        self.assertEqual(a.campaigns.dispatch(a,research=False)['sent'],1)
+        self.assertIn('10-minute call',self.smtp.send_message.call_args.args[0].get_content())
+        with a.db() as c:
+            a.handle_header(c,{'From':'info@academy.in','Subject':'Please call'})
+        state=a.state()
+        self.assertEqual(state['pipeline']['replies'][0]['email'],'info@academy.in')
+        self.assertEqual(state['campaign']['progress']['b2b']['ready'],0)
+
+    def test_public_business_exclusions_and_priority(self):
+        def pick(text):
+            return a.autonomy.business_contact(a,'academy.in',text,'Stock market training courses','https://academy.in/')
+        for text in ('info@other.in','personal@academy.in','support@academy.in',
+                     'No unsolicited pitches. info@academy.in','Privacy complaints info@academy.in'):
+            self.assertIsNone(pick(text))
+        self.assertEqual(pick('info@academy.in sales@academy.in')[1],'sales@academy.in')
